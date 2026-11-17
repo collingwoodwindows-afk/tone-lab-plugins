@@ -10,7 +10,7 @@ jobs:
       - name: Configure
         run: cmake -B build-mac -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Build
-        run: cmake --build build-mac --config Release --parallel --target MkgeeTone_VST3 MkgeeTone_AU Khruangbin_VST3 Khruangbin_AU OceanAlley_VST3 OceanAlley_AU OldSchoolVox_VST3 OldSchoolVox_AU -- -quiet
+        run: cmake --build build-mac --config Release --parallel --target MkgeeTone_VST3 MkgeeTone_AU Khruangbin_VST3 Khruangbin_AU OceanAlley_VST3 OceanAlley_AU OldSchoolVox_VST3 OldSchoolVox_AU OliviaDeanVox_VST3 OliviaDeanVox_AU -- -quiet
       - name: Package
         run: |
           mkdir -p out/VST3 out/Components

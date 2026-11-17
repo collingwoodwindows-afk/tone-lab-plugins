@@ -5,6 +5,7 @@
 // Documented basis: Jim Reeves' chain (U67 -> Pultec -> LA-2A), 60s/70s vocal plate ~1.2 s with 60-80 ms pre-delay,
 // Sun-style slapback, Abbey Road ADT doubling (70s roots-rock harmony stacks).
 #include "AllInOneBase.h"
+#include "VoxTune.h"
 #include "ToneBlocks.h"
 
 class VoxProcessor : public AllInOneBase
@@ -24,6 +25,8 @@ public:
             { { "SLAPBACK", { { "slap", "MIX" }, { "slapTime", "TIME" }, { "slapFb", "REPEATS" } } },
               { "REVERB", { { "verbType", "TYPE" }, { "verbMix", "MIX" }, { "verbDecay", "DECAY" }, { "predelay", "PRE-DLY" } } },
               { "OUT", { { "output", "OUTPUT" } } } },
+            { { "TUNE  (natural pitch correction)", { { "tuneOn", "TUNE" }, { "tuneKey", "KEY" }, { "tuneScale", "SCALE" }, { "tuneSpeed", "SPEED" },
+                  { "tuneHumanize", "HUMANIZE" }, { "tuneNatural", "VIBRATO" }, { "tuneFlex", "FLEX" }, { "tuneAmount", "AMOUNT" }, { "tuneRange", "VOICE" } } } },
         };
         // presets override the defaults; output values are level-matched by Tools/RenderVox
         presets = {
@@ -66,11 +69,16 @@ public:
         addF (v, "verbDecay", "Decay", 0.3f, 5.0f, 1.4f, "s", 0.3f);
         addF (v, "predelay", "Pre-Delay", 0.0f, 150.0f, 60.0f, "ms", 0.4f);
         addF (v, "output", "Output", -24.0f, 12.0f, 0.2f, "dB");
+        TuneStage::addParams (v, false, false, false);   // off by default: every preset sounds exactly as before
         return { v.begin(), v.end() };
     }
 
     // ---- test hooks (offline harness only)
     float lastDeessDb = 0.0f, lastOptoDb = 0.0f, lastFetDb = 0.0f, lastGateDb = 0.0f;
+
+    void prepareHost (double sampleRate, int) override { tune.prepare (sampleRate); }
+    void processHost (float* const* ch, int nch, int n) override { bool h = false; tune.process (*this, ch, nch, n, h); }
+    int extraLatency() const override { return tune.latency (*this); }
 
     void prepareCore (double sampleRate) override
     {
@@ -343,6 +351,7 @@ private:
     tb::Delay pre;
     tb::FDN fdn;
     tb::SpringTank springA, springB;
+    TuneStage tune;
     float lastHpf = -1.0f, lastEq = -1.0f, lastTape = -1.0f; int lastMic = -1, lastType = -1;
     float gateEnv = 0.0f, gateGain = 0.0f; int gateHold = 0;
     float sibEnv = 0.0f, fullEnv = 0.0f, deGr = 0.0f;

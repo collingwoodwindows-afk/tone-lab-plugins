@@ -15,7 +15,8 @@ def load(path):
 
 ref_dir, cur_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 worst = 0
-for ref in sorted(ref_dir.glob('[0-9][0-9] *.wav')):
+pattern = sys.argv[3] if len(sys.argv) > 3 else '[0-9][0-9] *.wav'
+for ref in sorted(ref_dir.glob(pattern)):
     if ref.name.startswith('00'):
         continue
     cur = cur_dir / ref.name

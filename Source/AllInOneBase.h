@@ -78,7 +78,10 @@ public:
     {
         os = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
         os->initProcessing ((size_t) juce::jmax (1, block));
-        setLatencySamples ((int) std::round (os->getLatencyInSamples()));
+        osLatency = (int) std::round (os->getLatencyInSamples());
+        prepareHost (sampleRate, block);
+        reportedExtra = extraLatency();
+        setLatencySamples (osLatency + reportedExtra);
         prepareCore (sampleRate * 2.0);
     }
 
@@ -90,6 +93,8 @@ public:
         if (n == 0 || nch == 0 || os == nullptr) return;
         const int nin = juce::jlimit (1, nch, getTotalNumInputChannels());
         if (nin == 1 && nch == 2) buf.copyFrom (1, 0, buf, 0, 0, n);
+        processHost (buf.getArrayOfWritePointers(), nch, n);          // host-rate stage (pitch correction) before oversampling
+        if (const int ex = extraLatency(); ex != reportedExtra) { reportedExtra = ex; setLatencySamples (osLatency + ex); }
         juce::dsp::AudioBlock<float> block (buf.getArrayOfWritePointers(), (size_t) nch, (size_t) n);
         auto up = os->processSamplesUp (block);
         float* chans[2] = { up.getChannelPointer (0), nch > 1 ? up.getChannelPointer (1) : nullptr };
@@ -102,6 +107,11 @@ public:
     }
 
     virtual void prepareCore (double oversampledRate) = 0;
+    // optional host-rate stage that runs before oversampling (default: nothing, so other plugins are unaffected)
+    virtual void prepareHost (double, int) {}
+    virtual void processHost (float* const*, int, int) {}
+    virtual int extraLatency() const { return 0; }
+    int osLatency = 0, reportedExtra = 0;
     // ch[0] / ch[1] hold the (identical if mono) input; write the stereo result in place
     virtual void processCore (float* const* ch, int nch, int n) = 0;
 
@@ -110,13 +120,7 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> meter { 0.0f };
 
-protected:
-    std::vector<Preset> presets;
-    std::vector<std::vector<MkgPanelEditor::Group>> rows;
-    int current = 0;
-    juce::String title, sub;
-
-    // helpers for building layouts
+    // helpers for building layouts (public so shared stages can add their own parameters)
     using PL = std::vector<std::unique_ptr<juce::RangedAudioParameter>>;
     static void addF (PL& v, const char* id, const char* name, float lo, float hi, float def, const char* unit = nullptr, float skew = 1.0f)
     {
@@ -131,4 +135,11 @@ protected:
     { v.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def)); }
     static void addC (PL& v, const char* id, const char* name, juce::StringArray items, int def)
     { v.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, 1 }, name, items, def)); }
+
+protected:
+    std::vector<Preset> presets;
+    std::vector<std::vector<MkgPanelEditor::Group>> rows;
+    int current = 0;
+    juce::String title, sub;
+
 };

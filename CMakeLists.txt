@@ -97,6 +97,7 @@ target_link_libraries(MkgeeRenderRef
 mkg_extra(Khruangbin Source/KhruangbinProcessor.cpp Mkkb "KHRUANGBIN" FALSE)
 mkg_extra(OceanAlley Source/OceanAlleyProcessor.cpp Mkoa "OCEAN ALLEY" FALSE)
 mkg_extra(OldSchoolVox Source/VoxProcessor.cpp Mkos "OLD SCHOOL VOX" FALSE)
+mkg_extra(OliviaDeanVox Source/OliviaProcessor.cpp Mkod "OLIVIA DEAN VOX" FALSE)
 
 juce_add_console_app(RenderTones PRODUCT_NAME "RenderTones")
 target_sources(RenderTones PRIVATE Tools/RenderTones.cpp)
@@ -109,5 +110,12 @@ juce_add_console_app(RenderVox PRODUCT_NAME "RenderVox")
 target_sources(RenderVox PRIVATE Tools/RenderVox.cpp)
 target_compile_definitions(RenderVox PRIVATE ${MKGEE_DEFS})
 target_link_libraries(RenderVox
+    PRIVATE juce::juce_audio_utils juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+juce_add_console_app(RenderTune PRODUCT_NAME "RenderTune")
+target_sources(RenderTune PRIVATE Tools/RenderTune.cpp)
+target_compile_definitions(RenderTune PRIVATE ${MKGEE_DEFS})
+target_link_libraries(RenderTune
     PRIVATE juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

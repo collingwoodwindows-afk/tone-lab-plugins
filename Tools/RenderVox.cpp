@@ -2,6 +2,7 @@
 // loudness, "s" consonants, room noise) through every preset, plus a check for each stage. WAVs out.
 #define TONE_NO_ENTRY 1
 #include "../Source/VoxProcessor.cpp"
+#include "../Source/OliviaProcessor.cpp"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <functional>
 
@@ -170,7 +171,28 @@ int main (int argc, char** argv)
         return out;
     };
     auto render = [&] (int preset, std::function<void (VoxProcessor&)> tweak) { return renderSig (voice, preset, tweak); };
-    auto set = [] (VoxProcessor& p, const char* id, float v) { if (auto* r = p.apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v)); };
+    auto renderOD = [&] (const std::vector<float>& sig, int preset, std::function<void (OliviaProcessor&)> tweak, int* latencyOut = nullptr)
+    {
+        OliviaProcessor proc;
+        proc.setPlayConfigDetails (1, 2, SR, 256);
+        proc.setCurrentProgram (preset);
+        if (tweak) tweak (proc);
+        proc.prepareToPlay (SR, 256);
+        const int total = (int) sig.size();
+        juce::AudioBuffer<float> out (2, total);
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            const int nn = juce::jmin (256, total - pos);
+            juce::AudioBuffer<float> blk (2, nn);
+            blk.copyFrom (0, 0, sig.data() + pos, nn); blk.clear (1, 0, nn);
+            proc.processBlock (blk, midi);
+            for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, blk, c, 0, nn);
+        }
+        if (latencyOut) *latencyOut = proc.getLatencySamples();
+        return out;
+    };
+    auto set = [] (AllInOneBase& p, const char* id, float v) { if (auto* r = p.apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v)); };
     auto sibRatio = [&] (const juce::AudioBuffer<float>& b)   // "s" HF vs vowel HF, dB
     {
         double s = 0, v = 0;
@@ -287,6 +309,101 @@ int main (int argc, char** argv)
         };
         std::printf ("double: L/R correlation %.2f -> %.2f (lower = wider), level %.1f -> %.1f dB\n", corr (a), corr (b),
                      db (rms (a, 0, { 0, TOTAL })), db (rms (b, 0, { 0, TOTAL })));
+    }
+    // =====================================================================================  OLIVIA DEAN VOX
+    std::printf ("==== OLIVIA DEAN VOX presets\n");
+    {
+        OliviaProcessor od;
+        for (int i = 0; i < od.getNumPrograms(); ++i)
+        {
+            auto b = renderOD (voice, i, {});
+            bool finite = true;
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < TOTAL; ++k) if (! std::isfinite (b.getSample (c, k))) finite = false;
+            const float pk = b.getMagnitude (0, TOTAL);
+            std::printf ("%-20s peak %6.1f  rms L %6.1f R %6.1f  spread %4.1f  sib %5.1f  noise %6.1f  tail %6.1f  cent %5.0f  %s\n",
+                         od.getProgramName (i).toRawUTF8(), db (pk), db (rms (b, 0, { 0, TOTAL })), db (rms (b, 1, { 0, TOTAL })),
+                         spread (b), sibRatio (b), db (rms (b, 0, preroll)), db (rms (b, 0, { TOTAL - (int) (1.5 * SR), TOTAL })),
+                         centroid (b), finite ? "ok" : "NaN!!");
+            ok = ok && finite && pk < 1.0f;
+            writeWav (outDir.getChildFile ("OD" + juce::String (i + 1).paddedLeft ('0', 2) + " " + od.getProgramName (i).replace ("&", "and") + ".wav"), b);
+        }
+    }
+    std::printf ("---- OLIVIA stage checks\n");
+    {
+        auto plain = [&] (OliviaProcessor& p) { set (p, "verbMix", 0); set (p, "echo", 0); set (p, "tuneOn", 0); };
+        // SMOOTH: voice plus a harsh 3.1 kHz resonance that comes and goes
+        std::vector<float> harsh (voice);
+        for (auto sgm : vowelSegs) for (int k = sgm.a; k < sgm.b; ++k)
+            harsh[(size_t) k] += 0.03f * std::sin (6.2832f * 3100.0f * (float) k / (float) SR) * (std::sin (6.2832f * 1.5f * (float) k / (float) SR) > 0.0f ? 1.0f : 0.0f);
+        auto bandDb = [&] (const juce::AudioBuffer<float>& b, float f)
+        {
+            juce::dsp::IIR::Filter<float> bp; bp.coefficients = juce::dsp::IIR::Coefficients<float>::makeBandPass (SR, f, 8.0f);
+            double e = 0; for (int k = 0; k < TOTAL; ++k) { const float v = bp.processSample (b.getSample (0, k)); e += (double) v * v; }
+            return db (std::sqrt (e / TOTAL)) - db (rms (b, 0, { 0, TOTAL }));
+        };
+        auto s0 = renderOD (harsh, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "smooth", 0.0f); });
+        auto s1 = renderOD (harsh, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "smooth", 1.0f); });
+        auto c0 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "smooth", 0.0f); });
+        auto c1 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "smooth", 1.0f); });
+        std::printf ("smooth: harsh 3.1k resonance %.1f -> %.1f dB (rel. to voice) | clean voice 3.1k band moved %.1f dB, 1.1k band %.1f dB\n",
+                     bandDb (s0, 3100), bandDb (s1, 3100), bandDb (c1, 3100) - bandDb (c0, 3100), bandDb (c1, 1100) - bandDb (c0, 1100));
+        // the ring itself, measured exactly: correlate with a 3.1 kHz sinusoid (voice harmonics average out)
+        auto tone = [&] (const juce::AudioBuffer<float>& b)
+        {
+            double re = 0, im = 0;
+            for (int k = 0; k < TOTAL; ++k) { const double ph = 6.283185307 * 3100.0 * k / SR; re += b.getSample (0, k) * std::cos (ph); im += b.getSample (0, k) * std::sin (ph); }
+            return db (std::sqrt (re * re + im * im) / TOTAL);
+        };
+        std::printf ("smooth: the 3.1 kHz ring itself %.1f -> %.1f dB (%.1f dB taken out)\n", tone (s0), tone (s1), tone (s0) - tone (s1));
+        ok = ok && (tone (s0) - tone (s1) > 4.0f);
+        auto p0 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "parallel", 0.0f); set (p, "opto", 0.0f); });
+        auto p1 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "parallel", 1.0f); set (p, "opto", 0.0f); });
+        std::printf ("parallel: phrase spread %.1f -> %.1f dB, crest %.1f -> %.1f dB (density up, peaks kept)\n", spread (p0), spread (p1),
+                     db (p0.getMagnitude (0, TOTAL)) - db (rms (p0, 0, { 0, TOTAL })), db (p1.getMagnitude (0, TOTAL)) - db (rms (p1, 0, { 0, TOTAL })));
+        // tune inside the whole chain: the synthetic singer resampled 30 cents sharp
+        std::vector<float> sharp;
+        {
+            const double r = std::pow (2.0, 0.30 / 12.0);
+            for (double t = 0; t < TOTAL - 2; t += r) { const int k = (int) t; const float f = (float) (t - k); sharp.push_back (voice[(size_t) k] + f * (voice[(size_t) k + 1] - voice[(size_t) k])); }
+            sharp.resize ((size_t) TOTAL, 0.0f);
+        }
+        int lat = 0;
+        auto tOff = renderOD (sharp, 0, [&] (OliviaProcessor& p) { plain (p); }, &lat);
+        auto tOn = renderOD (sharp, 0, [&] (OliviaProcessor& p) { set (p, "verbMix", 0); set (p, "echo", 0); set (p, "tuneRange", 0); }, &lat);
+        auto centsOff = [&] (const juce::AudioBuffer<float>& b)
+        {
+            double acc = 0; int cnt = 0;
+            for (auto sgm : vowelSegs)
+                for (int c = sgm.a + 4800; c + 4800 < sgm.b; c += 2400)
+                {
+                    const int N = 1920, lo = (int) (SR / 400), hi = (int) (SR / 90);
+                    double bestR = 0; int bl = -1; std::vector<double> rr ((size_t) hi + 2, 0.0);
+                    for (int lag = lo; lag <= hi + 1; ++lag)
+                    {
+                        double sum = 0, e0 = 0, e1 = 0;
+                        for (int j = 0; j < N; ++j) { const double a = b.getSample (0, c + j), bb = b.getSample (0, c + j + lag); sum += a * bb; e0 += a * a; e1 += bb * bb; }
+                        rr[(size_t) lag] = sum / std::sqrt (e0 * e1 + 1e-20);
+                    }
+                    for (int lag = lo + 1; lag <= hi; ++lag) if (rr[(size_t) lag] > 0.85 && rr[(size_t) lag] >= rr[(size_t) lag - 1] && rr[(size_t) lag] >= rr[(size_t) lag + 1]) { bl = lag; bestR = rr[(size_t) lag]; break; }
+                    if (bl < 0) continue;
+                    const double y0 = rr[(size_t) bl - 1], y2 = rr[(size_t) bl + 1], den = y0 - 2 * bestR + y2;
+                    const double tau = bl + (std::abs (den) > 1e-12 ? 0.5 * (y0 - y2) / den : 0.0);
+                    const double m = 69 + 12 * std::log2 (SR / (tau * 440));
+                    acc += std::abs (m - std::round (m)) * 100; ++cnt;
+                }
+            return cnt ? (float) (acc / cnt) : -1.0f;
+        };
+        auto tRef = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); });
+        const float eOff = centsOff (tOff), eOn = centsOff (tOn), eRef = centsOff (tRef);
+        std::printf ("   (the in-tune singer measures %.1f c on the same meter: that's the vibrato, which tune keeps)\n", eRef);
+        std::printf ("tune in chain: singer 30 c sharp -> tune off avg error %.1f c | tune on %.1f c   (latency %d samples = %.1f ms incl. oversampling)\n",
+                     eOff, eOn, lat, lat * 1000.0 / SR);
+        ok = ok && eOn >= 0.0f && eOn < eRef + 5.0f;   // extra = the ~150 ms settle after each note jump
+        auto h0 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "tuneOn", 1); });
+        auto h1 = renderOD (voice, 0, [&] (OliviaProcessor& p) { plain (p); set (p, "tuneOn", 1); set (p, "harmony", 1); set (p, "harmMix", 0.6f); });
+        auto corrLR = [&] (const juce::AudioBuffer<float>& x) { double lr = 0, ll = 0, r2 = 0; for (int k = 0; k < TOTAL; ++k) { const double l = x.getSample (0, k), r = x.getSample (1, k); lr += l * r; ll += l * l; r2 += r * r; } return lr / std::sqrt (ll * r2 + 1e-12); };
+        std::printf ("harmony: level %.1f -> %.1f dB, stereo correlation %.2f -> %.2f (harmony added, spread)\n",
+                     db (rms (h0, 0, { 0, TOTAL })), db (rms (h1, 0, { 0, TOTAL })), corrLR (h0), corrLR (h1));
     }
     std::printf ("renders -> %s\n", outDir.getFullPathName().toRawUTF8());
     return ok ? 0 : 1;
