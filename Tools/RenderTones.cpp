@@ -3,6 +3,7 @@
 #define TONE_NO_ENTRY 1
 #include "../Source/KhruangbinProcessor.cpp"
 #include "../Source/OceanAlleyProcessor.cpp"
+#include "../Source/WhitehorseProcessor.cpp"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <functional>
 
@@ -193,6 +194,67 @@ int main (int argc, char** argv)
             std::printf ("check: slo %-6s rms %.1f dB  tail(10-12s) %.1f dB  centroid %.0f Hz\n", names[m], db (b.getRMSLevel (0, 0, total)),
                          db (b.getRMSLevel (0, (int) (10 * SR), (int) (2 * SR))), centroid (b));
         }
+    }
+    std::printf ("---- WHITEHORSE\n");
+    {
+        WhitehorseProcessor probe;
+        for (int i = 0; i < probe.getNumPrograms(); ++i)
+        {
+            WhitehorseProcessor proc;
+            auto b = render (proc, i, {});
+            report (proc.getProgramName (i), b);
+            writeWav (outDir.getChildFile ("W" + juce::String (i + 1).paddedLeft ('0', 2) + " " + proc.getProgramName (i).replace ("&", "and") + ".wav"), b);
+        }
+        auto measure = [&] (std::function<void (AllInOneBase&)> t) { WhitehorseProcessor pr; return render (pr, 0, t); };
+        auto dryAmp = [&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "room", 0.0f); };
+        for (int a = 0; a < 2; ++a)
+        {
+            auto b = measure ([&] (AllInOneBase& p) { dryAmp (p); set (p, "ampType", (float) a); });
+            std::printf ("check: amp %-17s centroid %5.0f Hz  rms %.1f dB\n", a == 0 ? "'59 Gibson" : "Blackface Deluxe", centroid (b), db (b.getRMSLevel (0, 0, total)));
+        }
+        auto crest = [&] (const juce::AudioBuffer<float>& b) { return db (b.getMagnitude (0, 0, total)) - db (b.getRMSLevel (0, 0, total)); };
+        auto bo = measure ([&] (AllInOneBase& p) { dryAmp (p); set (p, "boostOn", 0); });
+        auto bn = measure ([&] (AllInOneBase& p) { dryAmp (p); });
+        auto bh = measure ([&] (AllInOneBase& p) { dryAmp (p); set (p, "boost", 1.0f); });
+        std::printf ("check: boost off / on / max -> crest %.1f / %.1f / %.1f dB (lower = amp driven harder), centroid %.0f / %.0f / %.0f Hz\n",
+                     crest (bo), crest (bn), crest (bh), centroid (bo), centroid (bn), centroid (bh));
+        // harmonic vibrato: the low/high balance should swing (in opposite phase) at the vibrato rate
+        auto swing = [&] (const juce::AudioBuffer<float>& b)
+        {
+            juce::dsp::IIR::Filter<float> lp, hp;
+            lp.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass (SR, 400.0f);
+            hp.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass (SR, 1500.0f);
+            std::vector<float> r;
+            const int w = (int) (0.02 * SR);
+            for (int s = (int) (0.5 * SR); s + w < (int) (8.5 * SR); s += w)
+            {
+                double el = 0, eh = 0;
+                for (int k = s; k < s + w; ++k) { const float v = b.getSample (0, k); const float l = lp.processSample (v), h = hp.processSample (v); el += l * l; eh += h * h; }
+                r.push_back ((float) (10.0 * std::log10 ((el + 1e-12) / (eh + 1e-12))));
+            }
+            // remove the slow drift (note decays) with a 300 ms moving average, then measure the swing
+            double acc = 0; int cnt = 0;
+            for (size_t k = 7; k + 7 < r.size(); ++k) { double m = 0; for (int d = -7; d <= 7; ++d) m += r[k + (size_t) d]; m /= 15; acc += (r[k] - m) * (r[k] - m); ++cnt; }
+            return (float) std::sqrt (acc / juce::jmax (1, cnt));
+        };
+        auto v0 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); });
+        auto v1 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "vibOn", 1); set (p, "vibDepth", 0.8f); });
+        std::printf ("check: harmonic vibrato low/high balance swing  off %.2f dB | on %.2f dB\n", swing (v0), swing (v1));
+        ok = ok && swing (v1) > 2.0f * swing (v0) + 0.5f;
+        auto ripple = [&] (const juce::AudioBuffer<float>& b)
+        {
+            std::vector<float> e; const int w = (int) (0.005 * SR);
+            for (int s = (int) (0.5 * SR); s + w < (int) (8.5 * SR); s += w) e.push_back (db (b.getRMSLevel (0, s, w)));
+            double acc = 0; int cnt = 0;
+            for (size_t k = 20; k + 20 < e.size(); ++k) { double m = 0; for (int d = -20; d <= 20; ++d) m += e[k + (size_t) d]; m /= 41; acc += (e[k] - m) * (e[k] - m); ++cnt; }
+            return (float) std::sqrt (acc / juce::jmax (1, cnt));
+        };
+        auto d1 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "danoOn", 1); });
+        std::printf ("check: stutter trem level ripple off %.1f dB | on %.1f dB\n", ripple (v0), ripple (d1));
+        ok = ok && ripple (d1) > ripple (v0) + 3.0f;
+        auto s0 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "room", 0.0f); });
+        auto s1 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.6f); set (p, "room", 0.0f); });
+        std::printf ("check: Reverberato tail 10-12s  off %.1f dB | on %.1f dB\n", db (s0.getRMSLevel (0, (int) (10 * SR), (int) (2 * SR))), db (s1.getRMSLevel (0, (int) (10 * SR), (int) (2 * SR))));
     }
     std::printf ("renders -> %s\n", outDir.getFullPathName().toRawUTF8());
     return ok ? 0 : 1;

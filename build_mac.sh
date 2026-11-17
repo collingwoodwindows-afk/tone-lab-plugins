@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 cmake -B build-mac -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-cmake --build build-mac --config Release --parallel --target MkgeeTone_VST3 MkgeeTone_AU Khruangbin_VST3 Khruangbin_AU OceanAlley_VST3 OceanAlley_AU OldSchoolVox_VST3 OldSchoolVox_AU OliviaDeanVox_VST3 OliviaDeanVox_AU
+cmake --build build-mac --config Release --parallel --target MkgeeTone_VST3 MkgeeTone_AU Khruangbin_VST3 Khruangbin_AU OceanAlley_VST3 OceanAlley_AU OldSchoolVox_VST3 OldSchoolVox_AU OliviaDeanVox_VST3 OliviaDeanVox_AU Whitehorse_VST3 Whitehorse_AU
 mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/Components
 find build-mac -path "*Release/VST3/*.vst3" -maxdepth 4 -prune -exec cp -R {} ~/Library/Audio/Plug-Ins/VST3/ \;
 find build-mac -path "*Release/AU/*.component" -maxdepth 4 -prune -exec cp -R {} ~/Library/Audio/Plug-Ins/Components/ \;

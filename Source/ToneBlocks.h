@@ -296,6 +296,8 @@ namespace tb
     inline const AmpVoice twinReverb      { 0.8f,  6.0f, 0.03f, 90.f,  500.f, 0.7f, -6.0f, 3000.f, 0.15f, 0.6f, 70.f, 95.f, 2.0f, 2600.f, 2.5f, 6200.f, 8500.f, 12.0f };
     inline const AmpVoice ac30TopBoost    { 1.2f, 20.0f, 0.12f, 110.f, 900.f, 0.9f,  1.5f, 3200.f, 0.55f, 1.3f, 90.f, 120.f, 2.0f, 2800.f, 4.5f, 5000.f, 6800.f,  1.0f };
     inline const AmpVoice bluesbreaker    { 1.5f, 28.0f, 0.08f, 100.f, 700.f, 0.8f,  3.0f, 2500.f, 0.50f, 1.4f, 80.f, 105.f, 3.0f, 1800.f, 3.5f, 4300.f, 6000.f, -1.0f };
+    // small late-50s Gibson combo (GA-18 class): single-ended feel, breaks up early, fat mids, saggy, little 10" speaker
+    inline const AmpVoice gibsonGA18      { 1.6f, 26.0f, 0.22f, 110.f, 800.f, 0.8f,  2.5f, 2200.f, 0.75f, 1.7f, 95.f, 135.f, 3.5f, 1900.f, 4.0f, 4600.f, 6200.f, -1.1f };
 
     struct Amp
     {

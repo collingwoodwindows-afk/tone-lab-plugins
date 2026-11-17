@@ -98,6 +98,7 @@ mkg_extra(Khruangbin Source/KhruangbinProcessor.cpp Mkkb "KHRUANGBIN" FALSE)
 mkg_extra(OceanAlley Source/OceanAlleyProcessor.cpp Mkoa "OCEAN ALLEY" FALSE)
 mkg_extra(OldSchoolVox Source/VoxProcessor.cpp Mkos "OLD SCHOOL VOX" FALSE)
 mkg_extra(OliviaDeanVox Source/OliviaProcessor.cpp Mkod "OLIVIA DEAN VOX" FALSE)
+mkg_extra(Whitehorse Source/WhitehorseProcessor.cpp Mkwh "WHITEHORSE" FALSE)
 
 juce_add_console_app(RenderTones PRODUCT_NAME "RenderTones")
 target_sources(RenderTones PRIVATE Tools/RenderTones.cpp)
