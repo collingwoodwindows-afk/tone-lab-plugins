@@ -1,6 +1,7 @@
 // WHITEHORSE — Luke Doucet's rig behind a Gretsch White Falcon (Filter'Trons + Bigsby: the real guitar does that part):
-//   clean boost (his one pedal) -> Victoria Reverberato
-//   (blackface-Twin spring reverb + brownface harmonic vibrato, sitting in front of the amp)
+//   clean boost (his one pedal) -> amp
+//   -> Victoria Reverberato (blackface-Twin spring reverb + brownface harmonic vibrato; placed after the amp so the
+//      reverb tail stays clean instead of being re-distorted)
 //   -> little '59 Gibson combo driven hard (or the Blackface Deluxe from the records) -> Danelectro-style stutter trem
 //   -> slap echo -> room mic.
 #include "AllInOneBase.h"
@@ -21,17 +22,17 @@ public:
               { "OUT", { { "output", "OUTPUT" } } } },
         };
         presets = {
-            { "Falcon & Gibson",   { { "output", -0.9f } } },
-            { "Gibson Cranked",    { { "boost", 0.85f }, { "ampVol", 0.8f }, { "springMix", 0.25f }, { "room", 0.2f }, { "output", 0.6f } } },
-            { "Clean Gibson",      { { "boostOn", 0 }, { "ampVol", 0.3f }, { "springMix", 0.3f }, { "output", -0.1f } } },
-            { "Reverberato Drip",  { { "springMix", 0.7f }, { "dwell", 0.75f }, { "ampVol", 0.4f }, { "output", -2.7f } } },
-            { "Harmonic Pulse",    { { "vibOn", 1 }, { "vibRate", 3.5f }, { "vibDepth", 0.75f }, { "springMix", 0.4f }, { "output", -0.7f } } },
-            { "Dano Stutter",      { { "danoOn", 1 }, { "danoRate", 8.0f }, { "danoDepth", 0.95f }, { "springMix", 0.3f }, { "output", -1.4f } } },
-            { "Deluxe Record",     { { "ampType", 1 }, { "ampVol", 0.5f }, { "springMix", 0.4f }, { "room", 0.3f }, { "output", -2.4f } } },
-            { "Slapback Twang",    { { "echo", 0.38f }, { "echoTime", 115.0f }, { "echoFb", 0.1f }, { "springMix", 0.25f }, { "boostBright", 0.6f }, { "output", -1.4f } } },
-            { "Spaghetti Western", { { "springMix", 0.65f }, { "vibOn", 1 }, { "vibRate", 2.4f }, { "vibDepth", 0.5f }, { "echo", 0.25f }, { "echoTime", 380.0f }, { "echoFb", 0.32f }, { "output", -1.4f } } },
-            { "Desert Night",      { { "ampVol", 0.4f }, { "room", 0.45f }, { "echo", 0.18f }, { "echoTime", 450.0f }, { "echoFb", 0.25f }, { "vibOn", 1 }, { "vibRate", 2.0f }, { "vibDepth", 0.3f }, { "output", -3.2f } } },
-            { "Duet Ballad",       { { "boostOn", 0 }, { "ampVol", 0.32f }, { "springMix", 0.45f }, { "vibOn", 1 }, { "vibRate", 2.8f }, { "vibDepth", 0.25f }, { "room", 0.25f }, { "output", -1.1f } } },
+            { "Falcon & Gibson",   { { "output", -0.8f } } },
+            { "Gibson Cranked",    { { "boost", 0.85f }, { "ampVol", 0.8f }, { "springMix", 0.25f }, { "room", 0.2f }, { "output", 0.4f } } },
+            { "Clean Gibson",      { { "boostOn", 0 }, { "ampVol", 0.3f }, { "springMix", 0.3f }, { "output", 2.3f } } },
+            { "Reverberato Drip",  { { "springMix", 0.7f }, { "dwell", 0.75f }, { "ampVol", 0.4f }, { "output", -3.4f } } },
+            { "Harmonic Pulse",    { { "vibOn", 1 }, { "vibRate", 3.5f }, { "vibDepth", 0.75f }, { "springMix", 0.4f }, { "output", -0.3f } } },
+            { "Dano Stutter",      { { "danoOn", 1 }, { "danoRate", 8.0f }, { "danoDepth", 0.95f }, { "springMix", 0.3f }, { "output", -1.2f } } },
+            { "Deluxe Record",     { { "ampType", 1 }, { "ampVol", 0.5f }, { "springMix", 0.4f }, { "room", 0.3f }, { "output", -1.1f } } },
+            { "Slapback Twang",    { { "echo", 0.38f }, { "echoTime", 115.0f }, { "echoFb", 0.1f }, { "springMix", 0.25f }, { "boostBright", 0.6f }, { "output", -1.1f } } },
+            { "Spaghetti Western", { { "springMix", 0.65f }, { "vibOn", 1 }, { "vibRate", 2.4f }, { "vibDepth", 0.5f }, { "echo", 0.25f }, { "echoTime", 380.0f }, { "echoFb", 0.32f }, { "output", -1.5f } } },
+            { "Desert Night",      { { "ampVol", 0.4f }, { "room", 0.45f }, { "echo", 0.18f }, { "echoTime", 450.0f }, { "echoFb", 0.25f }, { "vibOn", 1 }, { "vibRate", 2.0f }, { "vibDepth", 0.3f }, { "output", -2.5f } } },
+            { "Duet Ballad",       { { "boostOn", 0 }, { "ampVol", 0.32f }, { "springMix", 0.45f }, { "vibOn", 1 }, { "vibRate", 2.8f }, { "vibDepth", 0.25f }, { "room", 0.25f }, { "output", 1.9f } } },
         };
     }
 
@@ -91,7 +92,6 @@ public:
         const float vol = p ("ampVol");
         const float eMix = p ("echo"), eTime = p ("echoTime"), eFb = p ("echoFb"), room = p ("room");
         const float og = juce::Decibels::decibelsToGain (p ("output"));
-        const float dwellDrive = 1.0f + dwell * 5.0f;
         const float sDecay = 0.35f + dwell * 0.5f;
 
         for (int i = 0; i < n; ++i)
@@ -106,12 +106,16 @@ public:
                 y = boostDC.processSample (std::tanh (y * 0.6f + 0.05f) / 0.6f - std::tanh (0.05f) / 0.6f);
             }
 
-            // ---- Reverberato: spring tank driven by DWELL, then the harmonic vibrato over everything
+            // ---- amp
+            y = amp.process (y, vol);
+
+            // ---- Reverberato: spring tank (clean drive: DWELL sets how hard the tank is hit, never fuzzes the send),
+            //      then the harmonic vibrato over everything. Sits after the amp so the tail stays clean.
             {
-                const float send = std::tanh (dwellHP.processSample (y) * dwellDrive) / dwellDrive * 1.4f;
+                const float send = dwellHP.processSample (y) * (0.6f + dwell * 0.9f);
                 float wet = 0.6f * springA.process (send, sDecay) + 0.6f * springB.process (send, sDecay * 0.92f);
                 wet = wetLP.processSample (wet);
-                y += wet * sMix * 2.6f;
+                y += wet * sMix * 0.45f;   // 50% = reverb ~9 dB under the guitar, like an outboard tank at noon
             }
             if (vib)
             {
@@ -123,8 +127,6 @@ public:
                 y *= 1.0f + vDepth * 0.35f;   // keep the average level where it was
             }
 
-            // ---- amp
-            y = amp.process (y, vol);
 
             // ---- stutter tremolo: hard, choppy, fast (after the amp so the amp's compression can't smooth the chop)
             if (dano)

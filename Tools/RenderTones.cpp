@@ -254,6 +254,14 @@ int main (int argc, char** argv)
         ok = ok && ripple (d1) > ripple (v0) + 3.0f;
         auto s0 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "room", 0.0f); });
         auto s1 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.6f); set (p, "room", 0.0f); });
+        {
+            auto w0 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.0f); set (p, "room", 0.0f); });
+            auto w5 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 0.5f); set (p, "room", 0.0f); });
+            auto w1 = measure ([&] (AllInOneBase& p) { set (p, "springMix", 1.0f); set (p, "room", 0.0f); });
+            const float l0 = db (w0.getRMSLevel (0, 0, (int) (9 * SR))), l5 = db (w5.getRMSLevel (0, 0, (int) (9 * SR))), l1 = db (w1.getRMSLevel (0, 0, (int) (9 * SR)));
+            std::printf ("check: Reverberato level while playing: off %.1f | 50%% %.1f | 100%% %.1f dB (reverb sits under the guitar)\n", l0, l5, l1);
+            ok = ok && (l5 - l0) < 2.0f && (l1 - l0) < 4.5f;
+        }
         std::printf ("check: Reverberato tail 10-12s  off %.1f dB | on %.1f dB\n", db (s0.getRMSLevel (0, (int) (10 * SR), (int) (2 * SR))), db (s1.getRMSLevel (0, (int) (10 * SR), (int) (2 * SR))));
     }
     std::printf ("renders -> %s\n", outDir.getFullPathName().toRawUTF8());
