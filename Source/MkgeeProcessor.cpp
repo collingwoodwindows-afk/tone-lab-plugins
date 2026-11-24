@@ -216,8 +216,10 @@ void MkgeeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sWarble.setCurrentAndTargetValue (param ("warble"));
     sDouble.setCurrentAndTargetValue (param ("double"));
 
-    dry.setSize (2, samplesPerBlock);
-    verbSend.setSize (2, samplesPerBlock);
+    // sized generously up front: hosts can deliver bigger blocks than they announce, and growing these
+    // inside processBlock means allocating memory on the audio thread (= a dropout/pop under load)
+    dry.setSize (2, juce::jmax (8192, samplesPerBlock));
+    verbSend.setSize (2, juce::jmax (8192, samplesPerBlock));
     compEnv = 0.0f;
     updateFilters();
 }

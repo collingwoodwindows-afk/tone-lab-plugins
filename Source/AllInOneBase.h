@@ -76,8 +76,12 @@ public:
     // gear instead of digital fizz. Derived classes implement prepareCore / processCore at the oversampled rate.
     void prepareToPlay (double sampleRate, int block) override
     {
+        // The oversampler's buffers are sized here, once. processBlock never hands it more than this
+        // (see the chunk loop there): hosts may deliver bigger blocks than they announced, and running
+        // the oversampler past its buffers is what caused the random pops / runaway crackle.
+        maxChunk = juce::jmax (16, block);
         os = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
-        os->initProcessing ((size_t) juce::jmax (1, block));
+        os->initProcessing ((size_t) maxChunk);
         osLatency = (int) std::round (os->getLatencyInSamples());
         prepareHost (sampleRate, block);
         reportedExtra = extraLatency();
@@ -93,13 +97,22 @@ public:
         if (n == 0 || nch == 0 || os == nullptr) return;
         const int nin = juce::jlimit (1, nch, getTotalNumInputChannels());
         if (nin == 1 && nch == 2) buf.copyFrom (1, 0, buf, 0, 0, n);
-        processHost (buf.getArrayOfWritePointers(), nch, n);          // host-rate stage (pitch correction) before oversampling
         if (const int ex = extraLatency(); ex != reportedExtra) { reportedExtra = ex; setLatencySamples (osLatency + ex); }
-        juce::dsp::AudioBlock<float> block (buf.getArrayOfWritePointers(), (size_t) nch, (size_t) n);
-        auto up = os->processSamplesUp (block);
-        float* chans[2] = { up.getChannelPointer (0), nch > 1 ? up.getChannelPointer (1) : nullptr };
-        processCore (chans, nch, (int) up.getNumSamples());
-        os->processSamplesDown (block);
+
+        // Never trust the host's block size: process in slices no bigger than what prepareToPlay sized for.
+        // Identical audio to one big block (every stage is sample-by-sample), and the oversampler can never
+        // read or write past its buffers.
+        for (int start = 0; start < n; start += maxChunk)
+        {
+            const int len = juce::jmin (maxChunk, n - start);
+            float* slice[2] = { buf.getWritePointer (0, start), nch > 1 ? buf.getWritePointer (1, start) : nullptr };
+            processHost (slice, nch, len);          // host-rate stage (pitch correction) before oversampling
+            juce::dsp::AudioBlock<float> block (slice, (size_t) nch, (size_t) len);
+            auto up = os->processSamplesUp (block);
+            float* chans[2] = { up.getChannelPointer (0), nch > 1 ? up.getChannelPointer (1) : nullptr };
+            processCore (chans, nch, (int) up.getNumSamples());
+            os->processSamplesDown (block);
+        }
         float pk = 0.0f;
         for (int c = 0; c < nch; ++c) pk = juce::jmax (pk, buf.getMagnitude (c, 0, n));
         meter.store (pk);
@@ -111,7 +124,7 @@ public:
     virtual void prepareHost (double, int) {}
     virtual void processHost (float* const*, int, int) {}
     virtual int extraLatency() const { return 0; }
-    int osLatency = 0, reportedExtra = 0;
+    int osLatency = 0, reportedExtra = 0, maxChunk = 512;
     // ch[0] / ch[1] hold the (identical if mono) input; write the stereo result in place
     virtual void processCore (float* const* ch, int nch, int n) = 0;
 
