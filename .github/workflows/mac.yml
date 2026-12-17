@@ -12,6 +12,8 @@ jobs:
           repository: juce-framework/JUCE
           ref: 8.0.4
           path: JUCE
+      - name: Check stage calibration and overload recovery
+        run: clang++ -std=c++17 -O2 Tests/Stage.cpp -o /tmp/check-stage && /tmp/check-stage
       - name: Configure universal VST3
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Build and check architectures

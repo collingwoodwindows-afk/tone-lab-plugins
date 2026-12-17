@@ -1,4 +1,5 @@
 #include "AllInOneBase.h"
+#include "StageLevel.h"
 #include "Drift/Print.hpp"
 namespace drift {
 #include "Drift/engine.hpp"
@@ -66,6 +67,10 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
     SmoothedValue<float> input,output,blend;
     int chunk=512,previous=-1;
     std::atomic<float> peak{0};
+    StageLevel fit;
+    std::atomic<int> requestFit{0}, fitTicks{0};
+    std::atomic<float> measured{0};
+    double rate=48000;
     One():AP(BusesProperties().withInput("Guitar",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)){
         for(auto fn:{makeMkgee,makeKhruangbin,makeOceanAlley,makeWhitehorse})banks.add(fn());
         banks.add(new DriftBank);
@@ -96,6 +101,7 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
             && (l.getMainOutputChannelSet()==AudioChannelSet::stereo()||l.getMainOutputChannelSet()==AudioChannelSet::mono());
     }
     void prepareToPlay(double sr,int maxBlock)override{
+        rate=sr; fit.remaining=0; fitTicks=0;
         chunk=jlimit(32,8192,maxBlock);
         scratch.setSize(4,chunk);
         for(auto b:banks){b->setRateAndBufferSizeDetails(sr,chunk);b->prepareToPlay(sr,chunk);}
@@ -115,11 +121,17 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
         input.setTargetValue(Decibels::decibelsToGain(trim->get()));
         output.setTargetValue(Decibels::decibelsToGain(level->get()));
         blend.setTargetValue((pedal->get()&&k!=9)||k==10?1.f:0.f);
+        int action=requestFit.exchange(0);
+        if(action==1)fit.start(rate);
+        if(action==-1){fit.remaining=0;fitTicks=0;}
+        bool measuring=fit.remaining>0;
         float pk=0;
         for(int start=0;start<buf.getNumSamples();start+=chunk){
             int n=jmin(chunk,buf.getNumSamples()-start);
             auto a=scratch.getArrayOfWritePointers();
             for(int i=0;i<n;i++){
+                if(measuring)fit.push(getTotalNumInputChannels()>1?
+                    .5f*(buf.getSample(0,start+i)+buf.getSample(1,start+i)):buf.getSample(0,start+i));
                 float g=input.getNextValue();
                 a[0][i]=buf.getSample(0,start+i)*g;
                 a[1][i]=buf.getSample(getTotalNumInputChannels()>1?1:0,start+i)*g;
@@ -139,6 +151,10 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
                     buf.setSample(c,start+i,std::isfinite(y)?jlimit(-1.f,1.f,y):0.f);
                 }
             }
+        }
+        if(measuring){
+            if(!fit.remaining)measured=fit.result();
+            fitTicks=fit.remaining?fit.remaining:-1;
         }
         int latency=b?b->getLatencySamples():0;
         if(latency!=getLatencySamples())setLatencySamples(latency);
@@ -164,7 +180,8 @@ struct Studio final : AudioProcessorEditor, private Timer {
     One& unit;
     MkgLook look;
     ComboBox rigs;
-    TextButton clean{"Stage clean"},rainger{"Rainger X"},print{"Print"},apply{"Apply"};
+    bool fitting=false;
+    TextButton learn{"Set input"},clean{"Stage clean"},rainger{"Rainger X"},print{"Print"},apply{"Apply"};
     TextEditor text;
     Slider trim,master;
     Label info;
@@ -173,9 +190,16 @@ struct Studio final : AudioProcessorEditor, private Timer {
     int displayed=-1;
     Studio(One& u):AudioProcessorEditor(u),unit(u){
         setLookAndFeel(&look);
-        for(auto c:std::initializer_list<Component*>{&rigs,&clean,&rainger,&print,&text,&apply,&trim,&master,&info,&view})addAndMakeVisible(c);
+        for(auto c:std::initializer_list<Component*>{&learn,&rigs,&clean,&rainger,&print,&text,&apply,&trim,&master,&info,&view})addAndMakeVisible(c);
         rigs.addItemList(u.titles,1);
         rigs.onChange=[this]{choose(rigs.getSelectedItemIndex());};
+        learn.onClick=[this]{
+            fitting=!fitting;
+            unit.fitTicks=0;
+            unit.requestFit=fitting?1:-1;
+            learn.setButtonText(fitting?"Cancel":"Set input");
+            info.setText(fitting?"Play several hard chords for 5 seconds. Enable monitoring if the timer stays here.":"Input unchanged",dontSendNotification);
+        };
         clean.onClick=[this]{stage(false);};
         rainger.onClick=[this]{stage(true);};
         print.onClick=[this]{*unit.pedal=!unit.pedal->get();};
@@ -191,7 +215,7 @@ struct Studio final : AudioProcessorEditor, private Timer {
         setResizable(true,true);setResizeLimits(820,510,1900,1350);setSize(1090,775);
         timerCallback();startTimerHz(20);
     }
-    ~Studio()override{stopTimer();view.setViewedComponent(nullptr,false);panel.reset();setLookAndFeel(nullptr);}
+    ~Studio()override{if(fitting)unit.requestFit=-1;stopTimer();view.setViewedComponent(nullptr,false);panel.reset();setLookAndFeel(nullptr);}
     void choose(int i){
         if(i<0||i>=unit.titles.size())return;
         *unit.bank=i;timerCallback();
@@ -199,7 +223,11 @@ struct Studio final : AudioProcessorEditor, private Timer {
     void stage(bool wet){
         auto* mk=unit.banks[0];
         *unit.pedal=false;
-        mk->setCurrentProgram(wet?1:0);
+        if(mk->getCurrentProgram()<2){
+            unit.rainger->beginChangeGesture();
+            *unit.rainger=wet;
+            unit.rainger->endChangeGesture();
+        }else mk->setCurrentProgram(wet?1:0);
         displayed=-1;choose(0);
         info.setText(wet?"Drive on the reverb return":"Dig in for breakup",dontSendNotification);
     }
@@ -253,6 +281,22 @@ struct Studio final : AudioProcessorEditor, private Timer {
             info.setText(k==10?"Learned overdrive":unit.titles[k],dontSendNotification);
             resized();
         }
+        if(fitting){
+            int ticks=unit.fitTicks.load();
+            if(ticks>0)info.setText("Play hard chords    /    "+String(.02*ticks,1)+" s remaining",dontSendNotification);
+            if(ticks==-1){
+                float db=unit.measured.load();
+                fitting=false;learn.setButtonText("Set input");
+                if(db<-90)info.setText(db<-100?"Input near clipping. Lower interface gain and retry.":"Too little guitar signal. Check monitoring and retry.",dontSendNotification);
+                else{
+                    unit.trim->beginChangeGesture(); *unit.trim=db; unit.trim->endChangeGesture();
+                    info.setText("Input set to "+String(db,1)+" dB. Play softly, then dig in.",dontSendNotification);
+                }
+            }
+        }
+        bool stageSelected=k==0 && unit.banks[0]->getCurrentProgram()<2;
+        clean.setToggleState(stageSelected&&!unit.rainger->get(),dontSendNotification);
+        rainger.setToggleState(stageSelected&&unit.rainger->get(),dontSendNotification);
         print.setEnabled(k!=9&&k!=10);
         print.setToggleState(unit.pedal->get()||k==10,dontSendNotification);
         trim.setValue(unit.trim->get(),dontSendNotification);
@@ -271,7 +315,7 @@ struct Studio final : AudioProcessorEditor, private Timer {
         int w=getWidth();
         rigs.setBounds(200,10,w-620,33);trim.setBounds(w-380,10,160,33);master.setBounds(w-177,10,160,33);
         clean.setBounds(18,62,105,32);rainger.setBounds(128,62,104,32);print.setBounds(237,62,66,32);
-        text.setBounds(314,62,w-410,32);apply.setBounds(w-90,62,72,32);
+        learn.setBounds(309,62,94,32);text.setBounds(410,62,w-506,32);apply.setBounds(w-90,62,72,32);
         info.setBounds(14,getHeight()-29,w-30,25);
         view.setBounds(6,104,w-12,getHeight()-136);
         if(panel)panel->setTransform(AffineTransform::scale(jmin(1.25f,float(view.getWidth()-18)/panel->getWidth(),jmax(.79f,float(view.getHeight()-12)/panel->getHeight()))));

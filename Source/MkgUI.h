@@ -232,6 +232,10 @@ private:
 
     void timerCallback() override
     {
+        if (presets.isVisible() && title=="MKGEE" && !presets.isPopupActive()){
+            int id=getAudioProcessor()->getCurrentProgram()+1;
+            if(id!=presets.getSelectedId())presets.setSelectedId(id,juce::dontSendNotification);
+        }
         if (! meter) return;
         shown = juce::jmax (meter(), shown * 0.92f);
         repaint (getLocalBounds().removeFromTop (70));

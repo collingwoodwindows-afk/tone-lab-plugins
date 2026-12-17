@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include <vector>
 #include "MkgExtras.h"
+#include "StageVoice.h"
 
 // One source tree builds the all-in-one plugin and six "pedal" plugins.
 // MKGEE_MODULE: 0 = all-in-one, 1 = Drop, 2 = 424 preamp, 3 = Chorus, 4 = Tape Echo, 5 = Dirt Verb, 6 = Cassette
@@ -68,7 +69,11 @@ public:
     double getTailLengthSeconds() const override { return mkgee::has (mkgee::stEcho | mkgee::stVerb) ? 5.0 : 0.1; }
 
     int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
+    int getCurrentProgram() override {
+        int i=currentProgram.load();
+        if(i<2)if(auto* x=apvts.getRawParameterValue("xOn"))return x->load()>.5f?1:0;
+        return i;
+    }
     void setCurrentProgram (int) override;
     const juce::String getProgramName (int) override;
     void changeProgramName (int, const juce::String&) override {}
@@ -138,7 +143,7 @@ private:
     juce::SmoothedValue<float> sDrive, sMix, sOut, sEchoTime, sEcho, sChorus, sWarble, sDouble;
     juce::AudioBuffer<float> dry, verbSend;
     std::atomic<int> currentProgram{0};
-    float stageBody=0, stageAir=0;
+    StageVoice stageVoice;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MkgeeProcessor)
 };

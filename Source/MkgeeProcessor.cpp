@@ -58,8 +58,8 @@ namespace
     struct Preset { const char* name; float v[numParams]; };
     const Preset presets[] = {
         //                    drop  drive tone  comp  chorus rate  warble echo  time    fb    space dirt  double tape  mix  out   gate  low
-        { "Stage Clean", { 0.f,.34f,.32f,.045f,.025f,.66f,.012f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
-        { "Stage Rainger", { 0.f,.34f,.32f,.045f,.025f,.66f,.012f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
+        { "Stage Clean", { 0.f,.34f,.32f,.045f,.0f,.66f,.0f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
+        { "Stage Rainger", { 0.f,.34f,.32f,.045f,.0f,.66f,.0f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
         // ---- the record (exactly the first version — LOW at 0 = original voicing)
         { "Dream Police",    {  0.f, .55f, .40f, .60f, .45f, 0.8f, .35f, .22f, 150.f, .25f, .30f, .45f, .45f, .50f, 1.f,  0.f, 0.f, 0.f } },
         { "Baritone",        { -5.f, .50f, .35f, .60f, .40f, 0.7f, .30f, .20f, 140.f, .25f, .30f, .40f, .40f, .45f, 1.f,  0.f, 0.f, 0.f } },
@@ -187,7 +187,7 @@ void MkgeeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     pitchBuf.setSize ((int) (0.1 * sr));
     dblBuf.setSize ((int) (0.05 * sr));
     pitchD = 0.0f;
-    inHP.reset(); stageBody=stageAir=0;
+    inHP.reset(); stageVoice.prepare(srf);
     for (auto& t : take)
     {
         for (auto* f : { &t.preHP, &t.midBump, &t.toneLP, &t.postHP, &t.lowShelf }) f->reset();
@@ -316,8 +316,7 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
 {
     const float comp = param ("comp");
     const bool stage = currentProgram.load() < 2;
-    const float pole = 1.f-std::exp(-juce::MathConstants<float>::twoPi*(920.f+3100.f*param("tone"))/srf);
-    const float body = 1.f-std::exp(-juce::MathConstants<float>::twoPi*480.f/srf);
+    const float colour=param ("tone"), weight=param ("low");
     const float atk = std::exp (-1.0f / (0.008f * srf));   // lets the pick snap through...
     const float rel = std::exp (-1.0f / (0.25f * srf));    // ...then sags back up: the "elastic" feel
     const float thr = -14.0f - comp * 24.0f;
@@ -342,18 +341,8 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
         dblBuf.push (x);
         const float xb = dblBuf.read (0.017f * srf + 0.002f * srf * dblDrift);
 
-        // Stage uses a round pickup response and a late, asymmetric mixer knee.
-        // Keep the fundamental intact even when the pick crosses the knee.
-        stageBody += body*(x-stageBody);
-        stageAir += pole*(x-stageAir);
-        float a;
-        if(stage){
-            float v=(.66f*stageAir+.54f*stageBody)*(1.f+3.4f*d*d);
-            float knee=v>0?.36f:.43f;
-            float excess=std::abs(v)-knee;
-            if(excess>0)v=std::copysign(knee+.11f*std::tanh(excess/.11f),v);
-            a=take[0].process(v,1.f,1.f,1.f);
-        }else a=take[0].process (x, g1, g2, normA);
+        float a=stage ? stageVoice.tick(x,d,colour,weight)
+                      : take[0].process(x,g1,g2,normA);
         float b = take[1].process (xb, g1b, g2b, normB);
 
         const float det = std::abs (a);
@@ -377,6 +366,7 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
 // ---------------------------------------------------------------- CE-2 chorus + cassette wow/flutter
 void MkgeeProcessor::doChorus (juce::AudioBuffer<float>& buf, int n, int nch)
 {
+    const bool directStage=currentProgram.load()<2;
     const float chorInc = twoPi * param ("chorusRate") / srf;
     const float wowInc[2] = { twoPi * 0.55f / srf, twoPi * 0.47f / srf };
     const float flutInc = twoPi * 7.0f / srf;
@@ -401,7 +391,8 @@ void MkgeeProcessor::doChorus (juce::AudioBuffer<float>& buf, int n, int nch)
             // cassette wow + flutter; each side drifts on its own, never quite in tune
             const float lfo = 0.7f * std::sin (s.wowPhase) + 0.5f * s.drift;
             s.warble.push (y);
-            y = s.warble.read (0.004f * srf + wb * (0.0022f * srf * lfo + 0.00008f * srf * flut));
+            const float delayed=s.warble.read (0.004f * srf + wb * (0.0022f * srf * lfo + 0.00008f * srf * flut));
+            y += (delayed-y)*(directStage ? juce::jmin(1.f,wb*4.f) : 1.f);
             advance (s.wowPhase, wowInc[c]);
 
             buf.setSample (c, i, y);
@@ -635,13 +626,14 @@ juce::AudioProcessorEditor* MkgeeProcessor::createEditor()
 void MkgeeProcessor::doXVerb (juce::AudioBuffer<float>& buf, int n, int nch)
 {
     const bool on = param ("xOn") > 0.5f;
-    if (! on && xv.isSilent()) return;                      // off = this function does nothing at all
+    const bool stage=currentProgram.load()<2;
+    if (!on && xv.isSilent() && (!stage || xv.drained())) return;
     const float size = param ("xSize"), lvl = param ("xLevel"), dirt = param ("xDirt"), gate = param ("xGate");
     for (int i = 0; i < n; ++i)
     {
         float x = 0.0f;
         for (int c = 0; c < nch; ++c) x += buf.getSample (c, i);
-        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate, currentProgram.load()<2);
+        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate, stage);
         for (int c = 0; c < nch; ++c) buf.addSample (c, i, out);
     }
 }

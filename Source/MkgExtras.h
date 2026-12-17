@@ -17,6 +17,8 @@ public:
     void prepare (double sampleRate)
     {
         sr = (float) sampleRate;
+        rise=coeff(1.6f); release=coeff(18); swell=coeff(46); shut=coeff(13);
+        drift=coeff(92); edgePole=-std::expm1(-6100.f/sr);
         const int maxLen = (int) (0.2f * sr);
         for (auto& l : lines) { l.assign ((size_t) maxLen, 0.0f); }
         pre.assign ((size_t) (0.05f * sr), 0.0f);
@@ -35,21 +37,26 @@ public:
         for (auto& l : lines) std::fill (l.begin(), l.end(), 0.0f);
         std::fill (pre.begin(), pre.end(), 0.0f);
         for (auto& a : ap) std::fill (a.begin(), a.end(), 0.0f);
+        stagePeak=stageSlow=stageWet=lastReturn=0; stageLatch=false; drain=0;
         w = preW = 0; apW[0] = apW[1] = 0;
         for (auto& d : damp) d = 0.0f;
         env = gateGain = onGain = 0.0f; fastEnv = slowEnv = 0.0f; wasOnset = false; holdCount = 0; modPh = 0.0f; dcX = dcY = 0.0f;
         for (auto* f : { &inHP, &drvLP, &drvHP, &postLP, &postLP2 }) f->reset();
     }
 
+    bool drained()const {return drain==0;}
     bool isSilent() const { return onGain <= 0.0f; }
 
     // mono in (what is about to hit the 424), returns the wet signal to add on top
     float process (float x, bool on, float size, float level, float dirt, float gate, bool stage=false)
     {
+        if(on) drain=int(3.f*sr);
+        else if(drain>0)--drain;
         // ---- pre-delay + 2 input allpasses (diffusion)
-        pre[(size_t) preW] = inHP.processSample (x);
-        int pr = preW - (int) (0.018f * sr); if (pr < 0) pr += (int) pre.size();
+        pre[(size_t) preW] = inHP.processSample (stage && !on ? 0.f : x);
+        int pr = preW - (int) ((stage?.008f:.018f) * sr); if (pr < 0) pr += (int) pre.size();
         float s = pre[(size_t) pr];
+        const float early=s;
         if (++preW >= (int) pre.size()) preW = 0;
         const float apLen[2] = { 0.0047f * sr, 0.0113f * sr };
         for (int k = 0; k < 2; ++k)
@@ -66,8 +73,8 @@ public:
         // ---- 8-line FDN with Householder feedback
         static const float baseMs[8] = { 31.7f, 37.1f, 41.3f, 47.9f, 53.3f, 59.7f, 67.1f, 73.9f };
         const float scale = 0.7f + size * 0.9f;
-        const float rt60 = 1.2f + size * 5.5f;
-        const float dampCoef = 0.35f;                         // one-pole LP inside the loop: darker tails
+        const float rt60 = stage ? .41f + size*2.4f : 1.2f + size * 5.5f;
+        const float dampCoef = stage ? -std::expm1(-18700.f/sr) : .35f;                         // one-pole LP inside the loop: darker tails
         modPh += 0.7f / sr; if (modPh >= 1.0f) modPh -= 1.0f;
         float outs[8], sum = 0.0f;
         const int L = (int) lines[0].size();
@@ -95,16 +102,41 @@ public:
         }
         if (++w >= L) w = 0;
         wet *= 0.6f;
+        if(stage)wet=.63f*wet+.19f*s+.08f*early;
 
         // ---- overdrive on the reverb only. The reverb is boosted ~18 dB INTO the drive (a reverb tail at guitar
         // DI level is far too quiet to break up otherwise), band-limited before and after so it glows, not fizzes,
         // then brought back down so Dirt changes the character, not the volume.
-        const float k = 8.0f * (1.0f + dirt * 12.0f);
+        if(stage){
+            float ax=on?std::abs(x):0.f;
+            stagePeak+=(ax-stagePeak)*(ax>stagePeak?rise:release);
+            stageSlow+=(stagePeak-stageSlow)*drift;
+            const float threshold=.0035f+.029f*gate*gate;
+            if(stagePeak>threshold)stageLatch=true;
+            if(stagePeak<threshold*.48f)stageLatch=false;
+            // Open on legato as well as pick attacks. Follow the mute with hysteresis.
+            const float force=juce::jlimit(0.f,1.f,(stagePeak+.26f*stageSlow-.014f)*7.8f);
+            const float target=(!stageLatch && gate>.001f)?0.f:
+                (.15f+.85f*force*force*(3.f-2.f*force));
+            stageWet+=(target-stageWet)*(target>stageWet?swell:shut);
+        }
+        const float k = stage ? (5.f+137.f*dirt*dirt)*(.55f+stageWet) : 8.0f * (1.0f + dirt * 12.0f);
         float d = drvHP.processSample (drvLP.processSample (wet)) * k;
-        d = d >= 0.0f ? d / (1.0f + d) : d / (1.0f - 0.8f * d);
+        if(stage) d=std::tanh(d+.18f)-.17808087f;
+        else d = d >= 0.0f ? d / (1.0f + d) : d / (1.0f - 0.8f * d);
         const float dc = d - dcX + 0.995f * dcY; dcX = d; dcY = dc;
         d = postLP2.processSample (postLP.processSample (dc));
-        const float mixed = wet * (1.0f - dirt) + d * dirt * (stage ? .11f : .035f);
+        if(stage){
+            const float step=1.f/(.008f*sr);
+            onGain=juce::jlimit(0.f,1.f,onGain+(on?step:-step));
+            // Emphasise the ragged upper edge of a hard return without
+            // brightening either the dry pickup or the soft tail.
+            lastReturn+=edgePole*(d-lastReturn);
+            float edge=d-lastReturn;
+            float wash=wet*(1.f-dirt)+dirt*(d*(.051f+.075f*stageWet)+edge*.113f*stageWet);
+            return wash*level*2.25f*onGain*stageWet;
+        }
+        const float mixed = wet * (1.0f - dirt) + d * dirt * .035f;
 
         // ---- gate: triggered by PICK ATTACKS (fast envelope jumping over the slow one), held open for a set
         // time, then closed with a smooth fade. A note fading out can never re-trigger it, so it can't flicker.
@@ -125,11 +157,7 @@ public:
             if (holdCount > 0) { --holdCount; gateGain += (1.0f - gateGain) * 0.02f; }
             else gateGain *= std::exp (-1.0f / (0.06f * sr));
             g = gateGain;
-            if(stage) {
-                // A soft slide should leave the direct note in front.
-                float touch=juce::jlimit(0.f,1.f,(slowEnv-.018f)*14.f);
-                g*=.085f+.915f*touch*touch*(3.f-2.f*touch);
-            }
+
         }
         wasOnset = onset;
 
@@ -141,6 +169,12 @@ public:
     int gateOpenings = 0;   // test hook: how many times the gate has re-opened from closed
 
 private:
+    float coeff(float ms)const {return -std::expm1(-1000.f/(ms*sr));}
+    float rise=0,release=0,swell=0,shut=0,drift=0;
+    float stagePeak=0,stageSlow=0,stageWet=0;
+    bool stageLatch=false;
+    int drain=0;
+    float lastReturn=0,edgePole=0;
     float fastEnv = 0.0f, slowEnv = 0.0f;
     bool wasOnset = false;
     float sr = 48000.0f;
