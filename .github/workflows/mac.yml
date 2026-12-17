@@ -1,36 +1,31 @@
-name: Mac build
-on:
-  push:
-  workflow_dispatch:
+name: Tone Lab One Mac
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
-  mac:
+  build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -B build-mac -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-      - name: Build
-        run: cmake --build build-mac --config Release --parallel --target MkgeeTone_VST3 MkgeeTone_AU Khruangbin_VST3 Khruangbin_AU OceanAlley_VST3 OceanAlley_AU OldSchoolVox_VST3 OldSchoolVox_AU OliviaDeanVox_VST3 OliviaDeanVox_AU Whitehorse_VST3 Whitehorse_AU -- -quiet
-      - name: Package
+      - uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 8.0.4
+          path: JUCE
+      - name: Configure universal VST3
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Build and check architectures
         run: |
-          mkdir -p out/VST3 out/Components
-          find build-mac -path "*Release/VST3/*.vst3" -maxdepth 4 -prune -exec cp -R {} out/VST3/ \;
-          find build-mac -path "*Release/AU/*.component" -maxdepth 4 -prune -exec cp -R {} out/Components/ \;
-          cp build_mac.sh out/ 2>/dev/null || true
-          cat > out/INSTALL.command <<'EOS'
-          #!/bin/bash
-          cd "$(dirname "$0")"
-          mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/Components
-          cp -R VST3/* ~/Library/Audio/Plug-Ins/VST3/
-          cp -R Components/* ~/Library/Audio/Plug-Ins/Components/
-          xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/Components 2>/dev/null
-          killall -9 AudioComponentRegistrar 2>/dev/null
-          echo "Done - rescan plug-ins in Ableton."
-          EOS
-          sed -i '' 's/^          //' out/INSTALL.command
-          chmod +x out/INSTALL.command
-          ls -R out | head -50
+          cmake --build build --target ToneLab_VST3 --parallel 3
+          mkdir out
+          cp -R "build/ToneLab_artefacts/Release/VST3/Tone Lab One.vst3" out/
+          codesign --force --deep --sign - "out/Tone Lab One.vst3"
+          codesign --verify --deep --strict "out/Tone Lab One.vst3"
+          lipo -verify_arch arm64 x86_64 "out/Tone Lab One.vst3/Contents/MacOS/Tone Lab One"
+          cp Install.command README.md out/
+          chmod +x out/Install.command
+          ditto -c -k --keepParent out Tone-Lab-One-Mac.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: ToneLab-mac
-          path: out
+          name: Tone-Lab-One-Mac
+          path: Tone-Lab-One-Mac.zip

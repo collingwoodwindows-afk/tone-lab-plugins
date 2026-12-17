@@ -58,6 +58,8 @@ namespace
     struct Preset { const char* name; float v[numParams]; };
     const Preset presets[] = {
         //                    drop  drive tone  comp  chorus rate  warble echo  time    fb    space dirt  double tape  mix  out   gate  low
+        { "Stage Clean", { 0.f,.31f,.49f,.09f,.08f,.66f,.035f,.04f,116.f,.12f,.055f,.0f,0.f,.03f,1.f,-1.5f,0.f,.19f } },
+        { "Stage Rainger", { 0.f,.31f,.49f,.09f,.08f,.66f,.035f,.04f,116.f,.12f,.055f,.0f,0.f,.03f,1.f,-1.5f,0.f,.19f } },
         // ---- the record (exactly the first version — LOW at 0 = original voicing)
         { "Dream Police",    {  0.f, .55f, .40f, .60f, .45f, 0.8f, .35f, .22f, 150.f, .25f, .30f, .45f, .45f, .50f, 1.f,  0.f, 0.f, 0.f } },
         { "Baritone",        { -5.f, .50f, .35f, .60f, .40f, 0.7f, .30f, .20f, 140.f, .25f, .30f, .40f, .40f, .45f, 1.f,  0.f, 0.f, 0.f } },
@@ -560,6 +562,19 @@ void MkgeeProcessor::setCurrentProgram (int i)
 {
     if (! juce::isPositiveAndBelow (i, numPresets)) return;
     currentProgram = i;
+    if (i < 2 || apvts.getRawParameterValue ("xOn")->load() > 0.5f)
+    {
+        for (auto id : {"xOn", "moodOn", "moodFreeze"})
+            apvts.getParameter (id)->setValueNotifyingHost (0.f);
+        if (i < 2)
+        {
+            apvts.getParameter ("xSize")->setValueNotifyingHost (.36f);
+            apvts.getParameter ("xLevel")->setValueNotifyingHost (.52f);
+            apvts.getParameter ("xDirt")->setValueNotifyingHost (.74f);
+            apvts.getParameter ("xGate")->setValueNotifyingHost (.32f);
+            apvts.getParameter ("xOn")->setValueNotifyingHost (i == 1 ? 1.f : 0.f);
+        }
+    }
     for (int k = 0; k < numParams; ++k)
     {
         if (k == 15 && MKGEE_MODULE != 0) continue; // pedals keep their own output level
