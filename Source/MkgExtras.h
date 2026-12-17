@@ -37,7 +37,7 @@ public:
         for (auto& l : lines) std::fill (l.begin(), l.end(), 0.0f);
         std::fill (pre.begin(), pre.end(), 0.0f);
         for (auto& a : ap) std::fill (a.begin(), a.end(), 0.0f);
-        stagePeak=stageSlow=stageWet=lastReturn=0; stageLatch=false; drain=0;
+        priorClip=.17808087f; priorDrive=stagePeak=stageSlow=stageWet=lastReturn=0; stageLatch=false; drain=0;
         w = preW = 0; apW[0] = apW[1] = 0;
         for (auto& d : damp) d = 0.0f;
         env = gateGain = onGain = 0.0f; fastEnv = slowEnv = 0.0f; wasOnset = false; holdCount = 0; modPh = 0.0f; dcX = dcY = 0.0f;
@@ -48,12 +48,12 @@ public:
     bool isSilent() const { return onGain <= 0.0f; }
 
     // mono in (what is about to hit the 424), returns the wet signal to add on top
-    float process (float x, bool on, float size, float level, float dirt, float gate, bool stage=false)
+    float process (float x, bool on, float size, float level, float dirt, float gate, bool stage=false, float send=1.f)
     {
         if(on) drain=int(3.f*sr);
         else if(drain>0)--drain;
         // ---- pre-delay + 2 input allpasses (diffusion)
-        pre[(size_t) preW] = inHP.processSample (stage && !on ? 0.f : x);
+        pre[(size_t) preW] = inHP.processSample (stage ? (on ? x*send : 0.f) : x);
         int pr = preW - (int) ((stage?.008f:.018f) * sr); if (pr < 0) pr += (int) pre.size();
         float s = pre[(size_t) pr];
         const float early=s;
@@ -73,7 +73,7 @@ public:
         // ---- 8-line FDN with Householder feedback
         static const float baseMs[8] = { 31.7f, 37.1f, 41.3f, 47.9f, 53.3f, 59.7f, 67.1f, 73.9f };
         const float scale = 0.7f + size * 0.9f;
-        const float rt60 = stage ? .41f + size*2.4f : 1.2f + size * 5.5f;
+        const float rt60 = stage ? .48f + size*2.4f : 1.2f + size * 5.5f;
         const float dampCoef = stage ? -std::expm1(-18700.f/sr) : .35f;                         // one-pole LP inside the loop: darker tails
         modPh += 0.7f / sr; if (modPh >= 1.0f) modPh -= 1.0f;
         float outs[8], sum = 0.0f;
@@ -108,7 +108,7 @@ public:
         // DI level is far too quiet to break up otherwise), band-limited before and after so it glows, not fizzes,
         // then brought back down so Dirt changes the character, not the volume.
         if(stage){
-            float ax=on?std::abs(x):0.f;
+            float ax=on?std::abs(x*send):0.f;
             stagePeak+=(ax-stagePeak)*(ax>stagePeak?rise:release);
             stageSlow+=(stagePeak-stageSlow)*drift;
             const float threshold=.0035f+.029f*gate*gate;
@@ -120,9 +120,16 @@ public:
                 (.15f+.85f*force*force*(3.f-2.f*force));
             stageWet+=(target-stageWet)*(target>stageWet?swell:shut);
         }
-        const float k = stage ? (5.f+137.f*dirt*dirt)*(.55f+stageWet) : 8.0f * (1.0f + dirt * 12.0f);
+        const float k = stage ? (4.f+133.f*dirt*dirt)*(.38f+stageWet) : 8.0f * (1.0f + dirt * 12.0f);
         float d = drvHP.processSample (drvLP.processSample (wet)) * k;
-        if(stage) d=std::tanh(d+.18f)-.17808087f;
+        if(stage) {
+            // Two evaluations per input sample, with a half-band smoothing step.
+            const float half=std::tanh(.5f*(d+priorDrive)+.18f);
+            const float current=std::tanh(d+.18f);
+            priorDrive=d;
+            d=.25f*(priorClip+2.f*half+current)-.17808087f;
+            priorClip=current;
+        }
         else d = d >= 0.0f ? d / (1.0f + d) : d / (1.0f - 0.8f * d);
         const float dc = d - dcX + 0.995f * dcY; dcX = d; dcY = dc;
         d = postLP2.processSample (postLP.processSample (dc));
@@ -171,6 +178,7 @@ public:
 private:
     float coeff(float ms)const {return -std::expm1(-1000.f/(ms*sr));}
     float rise=0,release=0,swell=0,shut=0,drift=0;
+    float priorDrive=0,priorClip=.17808087f;
     float stagePeak=0,stageSlow=0,stageWet=0;
     bool stageLatch=false;
     int drain=0;

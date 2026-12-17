@@ -144,6 +144,11 @@ private:
     juce::AudioBuffer<float> dry, verbSend;
     std::atomic<int> currentProgram{0};
     StageVoice stageVoice;
+    FracDelay flangeLine;
+    float flangePhase=0, flangeFeedback=0;
+    juce::SmoothedValue<float> flangeMix, pressure, midDb, midTune, channelLevel;
+    StageBand channelMid;
+    void board(juce::AudioBuffer<float>&,int,int);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MkgeeProcessor)
 };

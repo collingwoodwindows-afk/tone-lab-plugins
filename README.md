@@ -1,18 +1,23 @@
-# Tone Lab One
+# Tone Lab One 0.3
 
-One guitar effect for a VST3 track. Use the rig selector at the top, then the preset menu inside the selected rig. Each rig remembers its own controls when you switch. Save the DAW session to keep settings. Existing standalone plugins are untouched.
+One VST3 effect for guitar, with the other Tone Lab processors available in the same window. Back up a session before replacing an earlier build. The Stage signal path has changed. Other individual products are left alone.
 
-## Mac
-Download the Mac build from the Actions run and extract the ZIP. Copy Tone Lab One.vst3 to ~/Library/Audio/Plug-Ins/VST3 or run Install.command from the extracted folder. Reopen the DAW and rescan VST3. The universal build is ad hoc signed and not notarized. Logic users can build the AU target locally. The DAW must support the installed format.
+## Install
+Close your DAW and fully extract the archive. Mac users can run Install.command or copy Tone Lab One.vst3 to ~/Library/Audio/Plug-Ins/VST3. The universal bundle has an ad hoc signature and has not been notarized. Windows x64 users can run install.bat or copy the entire Tone Lab One.vst3 folder to %LOCALAPPDATA%\Programs\Common\VST3. If your DAW only scans the system location, use C:\Program Files\Common Files\VST3 instead. Use one location. The Windows build is unsigned. Rescan VST3 in the host. Logic requires a separate AU build.
 
-## Play
-Start with Stage clean and a dry guitar on a mono or centered stereo track. Play lightly, then hit a chord hard. Adjust IN for the point where the pick starts to break up. OUT compensates loudness. Use Set input while monitoring a dry, centered guitar. Play strong chords for five seconds. The button sets global IN once, then stops listening. It ignores isolated spikes and keeps your setting on silence or repeated near-clipping. Turn down the interface if the recording itself is clipping.
+## Get the live sound
+1. Insert Tone Lab One on a dry mono guitar input. Turn off direct monitoring if it doubles the signal. Start with headphones low. Choose Stage clean and leave the second rig off.
+2. Enable monitoring. Click Set input, then play your loudest normal chords for five seconds. This sets IN once. If the interface is clipping, lower its physical gain first.
+3. Use your normal tuning or a physically lower-tuned guitar. Try DROP at -5 for an approximation from standard tuning. Leave DROP at zero for the most immediate response.
+4. Set TRIM just below the point where medium strokes crackle. Use FADER for loudness. Tune MID HZ and MID dB together. These controls follow overload. The mixer is an original voicing inspired by a four-track channel. The direct sound has no speaker model. Tape at zero bypasses the cassette stage.
+5. Use Rainger X or the board switch. Map the host's Rainger X to a footswitch and Rainger send to an expression pedal. SEND feeds the reverb only. RETURN sets the amount heard. DIRT clips the return and GATE follows your mute. The subsequent mixer can break up the combined sound.
+6. FLANGER, MOOD, FREEZE, room and echo are optional. Full controls opens the complete Mk.gee preset menu. The board groups controls by purpose. Stage signal order is drop, flange, dirty reverb, mixer, chorus, echo, room, Mood and optional tape. The two top Stage shortcuts preserve Stage edits and turn Print off. They keep the second slot. Use the preset menu to reset.
 
-Stage clean and Rainger X share your Stage edits. The top buttons turn off Print. The inner preset menu reloads defaults. Use the Rainger X automation parameter or X-Verb switch to keep Print active. The new Stage path keeps the attack clear and follows your mute on the distorted return. The input circuit has changed for both Stage sounds, including saved sessions. Keep the earlier installer if you need to reproduce an old mix. The stage settings are provisional interpretations. Low tuning and per-string pickup processing affect what a conventional guitar input can reproduce.
+## Combine sounds
+A selects the first rig. SECOND RIG adds a different processor in series. Edit B and Edit A switch the controls without rewiring the chain. Each engine has one shared state. Duplicate choices bypass B. The drum generator follows transport and runs alone. Print adds a learned drive at the input. Start with Print off and lower OUT before stacking. Routing changes can change latency. Use the pedal switch for live transitions.
 
-Print adds a learned overdrive before a rig. Print only isolates it. Drum box follows transport and replaces the input. The text field uses local rules. Try Shakey Graves, Lagoon, less drive, or a preset name. The browser's audio search and model adapter are separate research tools. Host automation covers rig, Print, Rainger X and global levels. Automate Rainger X to switch the Mk.gee effect without recalling a preset. Start with hard peaks around -9 to -6 dBFS, then adjust IN by ear. Use DROP only if you need to transpose. Individual rig controls are saved in plugin state.
+Try Stage clean into Drift, Rainger into Mood, or Khruangbin into Ocean Alley in the text field. It uses local rules. Names and tone controls work best. Session recall stores both slots and all engines. The earlier browser search and training utilities are separate from the native audio processor.
 
-## Build
-Use CMake 3.22 or newer with C++17 and JUCE 8.0.4. Run cmake -S . -B build -DCMAKE_BUILD_TYPE=Release followed by cmake --build build --config Release --target ToneLab_VST3. On macOS ToneLab_AU is optional. The branch replaces the separate build targets. The original product sources remain as internal processors. See JUCE licensing before distribution.
-
-Drift adds eight scenes and a parallel nonlinear FIR model learned from the paired Telecaster / TS9 recordings in https://github.com/GuitarML/GuitarLSTM at 44.1 kHz. No artist recordings are bundled. Artist names describe references only.
+## Development
+Build with CMake 3.22+, C++17 and JUCE 8.0.4. Configure with cmake -S . -B build -DCMAKE_BUILD_TYPE=Release then cmake --build build --config Release --target ToneLab_VST3. Tests/Host.py accepts a VST3 bundle path and needs pedalboard 0.9.26 and NumPy. See JUCE licensing before distribution.
+Drift adds eight scenes and a parallel nonlinear FIR model learned from the paired Telecaster / TS9 recordings in https://github.com/GuitarML/GuitarLSTM. No artist recordings are bundled. All hardware and artist references describe inspiration. No endorsement or measured hardware capture is implied.

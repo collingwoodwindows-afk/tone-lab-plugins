@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MKGEE VERSION 0.1.0)
+project(MKGEE VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,3 +36,6 @@ foreach(bank Mkgee Khruangbin OceanAlley Whitehorse Mood Synth Vox Olivia Box)
 endforeach()
 target_compile_definitions(ToneLab PUBLIC ${MKGEE_DEFS} MKGEE_MODULE=0)
 target_link_libraries(ToneLab PRIVATE juce::juce_audio_utils juce::juce_dsp)
+if(MSVC)
+    target_compile_options(ToneLab PRIVATE /utf-8 /bigobj)
+endif()

@@ -137,6 +137,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout MkgeeProcessor::createLayout
    #if MKGEE_MODULE == 0
     {
         using B = juce::AudioParameterBool; using C = juce::AudioParameterChoice;
+        p.push_back(std::make_unique<P>(juce::ParameterID{"send",1},"Pedal send",R(0.f,1.f),1.f,pct));
+        p.push_back(std::make_unique<P>(juce::ParameterID{"flange",1},"Flanger",R(0.f,1.f),0.f,pct));
+        p.push_back(std::make_unique<P>(juce::ParameterID{"midDb",1},"Mid gain",R(-12.f,12.f),0.f));
+        p.push_back(std::make_unique<P>(juce::ParameterID{"midHz",1},"Mid Hz",R(250.f,5000.f,1.f,.45f),740.f));
+        p.push_back(std::make_unique<P>(juce::ParameterID{"fader",1},"Channel fader",R(-36.f,6.f),0.f));
         // X-VERB: Reverb-X style. Dry stays clean; a distorted, hard-gated reverb blooms behind it (before the 424)
         p.push_back (std::make_unique<B> (juce::ParameterID { "xOn", 1 }, "X-Verb", false));
         p.push_back (std::make_unique<P> (juce::ParameterID { "xSize", 1 }, "X Size", R (0.0f, 1.0f), 0.6f, pct));
@@ -187,6 +192,14 @@ void MkgeeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     pitchBuf.setSize ((int) (0.1 * sr));
     dblBuf.setSize ((int) (0.05 * sr));
     pitchD = 0.0f;
+    flangeLine.setSize(int(.015*sr)); flangeFeedback=flangePhase=0;
+    channelMid=StageBand{};
+    for(auto* m:{&pressure,&flangeMix,&midDb,&midTune,&channelLevel})m->reset(sr,.018);
+    pressure.setCurrentAndTargetValue(param("send"));
+    flangeMix.setCurrentAndTargetValue(param("flange"));
+    midDb.setCurrentAndTargetValue(param("midDb"));
+    midTune.setCurrentAndTargetValue(param("midHz"));
+    channelLevel.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(param("fader")));
     inHP.reset(); stageVoice.prepare(srf);
     for (auto& t : take)
     {
@@ -316,6 +329,8 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
 {
     const float comp = param ("comp");
     const bool stage = currentProgram.load() < 2;
+    midDb.setTargetValue(param("midDb")); midTune.setTargetValue(param("midHz"));
+    channelLevel.setTargetValue(juce::Decibels::decibelsToGain(param("fader")));
     const float colour=param ("tone"), weight=param ("low");
     const float atk = std::exp (-1.0f / (0.008f * srf));   // lets the pick snap through...
     const float rel = std::exp (-1.0f / (0.25f * srf));    // ...then sags back up: the "elastic" feel
@@ -343,6 +358,14 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
 
         float a=stage ? stageVoice.tick(x,d,colour,weight)
                       : take[0].process(x,g1,g2,normA);
+        if(stage){
+            // Channel EQ and fader follow the input overload, so the fader
+            // changes output level without undoing the playing dynamics.
+            channelMid.tune(srf,midTune.getNextValue(),.88f);
+            float unused;
+            a+=(juce::Decibels::decibelsToGain(midDb.getNextValue())-1.f)*channelMid.tick(a,unused);
+            a*=channelLevel.getNextValue();
+        }
         float b = take[1].process (xb, g1b, g2b, normB);
 
         const float det = std::abs (a);
@@ -528,6 +551,7 @@ void MkgeeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     if (has (stDrop))   doDrop (buffer, n, nch, numIn);
    #if MKGEE_MODULE == 0 && ! MKGEE_REFERENCE
+    if(currentProgram.load()<2)board(buffer,n,nch);
     doXVerb (buffer, n, nch);
    #endif
     if (has (stPre))    doPre (buffer, n, nch, has (stDrop) ? 1 : numIn);
@@ -537,7 +561,8 @@ void MkgeeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
    #if MKGEE_MODULE == 0 && ! MKGEE_REFERENCE
     doMood (buffer, n, nch);
    #endif
-    if (has (stTape))   doTape (buffer, n, nch);
+    if (has (stTape) && (currentProgram.load()>=2 || param("tape")>0.f))
+        doTape (buffer, n, nch);
 
     float peak = 0.0f;
     for (int i = 0; i < n; ++i)
@@ -573,6 +598,9 @@ void MkgeeProcessor::setCurrentProgram (int i)
             apvts.getParameter (id)->setValueNotifyingHost (0.f);
         if (i < 2)
         {
+            for(auto id:{"send","flange","midDb","midHz","fader"}){
+                auto* v=apvts.getParameter(id);v->setValueNotifyingHost(v->getDefaultValue());
+            }
             apvts.getParameter ("xSize")->setValueNotifyingHost (.23f);
             apvts.getParameter ("xLevel")->setValueNotifyingHost (.67f);
             apvts.getParameter ("xDirt")->setValueNotifyingHost (.91f);
@@ -623,8 +651,24 @@ juce::AudioProcessorEditor* MkgeeProcessor::createEditor()
 }
 
 // ---------------------------------------------------------------- X-VERB (only runs when switched on / ringing out)
+void MkgeeProcessor::board(juce::AudioBuffer<float>& buf,int n,int nch)
+{
+    flangeMix.setTargetValue(param("flange"));
+    for(int i=0;i<n;++i){
+        float x=buf.getSample(0,i), m=flangeMix.getNextValue();
+        const float delay=srf*(.0022f+.00184f*std::sin(flangePhase));
+        float sweep=flangeLine.read(delay);
+        flangeFeedback+=.53f*(sweep-flangeFeedback);
+        flangeLine.push(x-.64f*flangeFeedback*m);
+        advance(flangePhase,twoPi*.185f/srf);
+        float y=(x+.87f*m*sweep)/(1.f+.42f*m);
+        for(int c=0;c<nch;c++)buf.setSample(c,i,y);
+    }
+}
+
 void MkgeeProcessor::doXVerb (juce::AudioBuffer<float>& buf, int n, int nch)
 {
+    pressure.setTargetValue(param("send"));
     const bool on = param ("xOn") > 0.5f;
     const bool stage=currentProgram.load()<2;
     if (!on && xv.isSilent() && (!stage || xv.drained())) return;
@@ -633,7 +677,7 @@ void MkgeeProcessor::doXVerb (juce::AudioBuffer<float>& buf, int n, int nch)
     {
         float x = 0.0f;
         for (int c = 0; c < nch; ++c) x += buf.getSample (c, i);
-        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate, stage);
+        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate, stage, pressure.getNextValue());
         for (int c = 0; c < nch; ++c) buf.addSample (c, i, out);
     }
 }

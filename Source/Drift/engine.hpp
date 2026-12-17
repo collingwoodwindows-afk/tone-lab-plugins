@@ -12,8 +12,8 @@ static const float scenes[][N]={
 {50,25,36,43,73,22,4,12,32,25,38,25,45,54,0,21},
 {50,15,38,28,69,72,6,3,4,20,34,43,46,52,0,31},
 {50,17,43,63,32,48,17,8,11,13,27,32,52,55,0,6}};
-inline float ab(float x){return __builtin_fabsf(x);}
-inline float sat(float x){return x/__builtin_sqrtf(1+x*x);}
+inline float ab(float x){return std::fabs(x);}
+inline float sat(float x){return x/std::sqrt(1+x*x);}
 inline float lp(float& y,float x,float k){return y+=k*(x-y);}
 inline float wave(float t){return t*(2-ab(t));}
 template<unsigned L> struct Ring{

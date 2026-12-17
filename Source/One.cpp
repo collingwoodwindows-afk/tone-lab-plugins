@@ -1,5 +1,6 @@
 #include "AllInOneBase.h"
 #include "StageLevel.h"
+#include "LiveBoard.h"
 #include "Drift/Print.hpp"
 namespace drift {
 #include "Drift/engine.hpp"
@@ -50,7 +51,33 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
     const StringArray titles {"Mk.gee","Khruangbin","Ocean Alley","Whitehorse","Drift / Shakey Graves","Mood","Guitar synth","Old School Vox","Olivia Dean Vox","Drum box","Print only"};
     OwnedArray<AP> banks;
     capture::Print print;
-    AudioParameterChoice* bank;
+    AudioParameterChoice *bank,*second;
+    StringArray after{"Off","Mk.gee","Khruangbin","Ocean Alley","Whitehorse","Drift","Mood","Guitar synth"};
+    // Each side listens to exactly one owner. Early-out breaks notification loops.
+    struct Link final: AudioProcessorParameter::Listener{
+        AudioProcessorParameter *src,*dst;
+        Link(AudioProcessorParameter* a,AudioProcessorParameter* b):src(a),dst(b){src->addListener(this);}
+        ~Link()override{src->removeListener(this);}
+        void parameterValueChanged(int,float v)override{
+            if(std::abs(dst->getValue()-v)>1.e-6f)dst->setValueNotifyingHost(v);
+        }
+        void parameterGestureChanged(int,bool)override{}
+    };
+    OwnedArray<Link> links;
+    void expose(const String& id,const String& label){
+        for(auto* p:banks[0]->getParameters()){
+            auto* q=dynamic_cast<RangedAudioParameter*>(p);
+            if(!q||q->getParameterID()!=id)continue;
+            auto* h=new AudioParameterFloat(ParameterID{"stage_"+id,1},label,q->getNormalisableRange(),q->convertFrom0to1(q->getValue()));
+            addParameter(h);
+            links.add(new Link(q,h)); links.add(new Link(h,q)); return;
+        }
+        jassertfalse;
+    }
+    int downstream()const{
+        int k=bank->getIndex(), b=second->getIndex()-1;
+        return k==b || k==9 ? -1 : b;
+    }
     AudioParameterBool *pedal,*rainger;
     AudioProcessorParameter* inner=nullptr;
     void parameterValueChanged(int idx,float v)override{
@@ -84,6 +111,12 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
         for(auto p:banks[0]->getParameters())if(p->getName(80)=="X-Verb")inner=p;
         if(inner)inner->addListener(this);
         rainger->addListener(this);
+        addParameter(second=new AudioParameterChoice(ParameterID{"after",1},"Second rig",after,0));
+        expose("send","Rainger send"); expose("xDirt","Rainger dirt"); expose("xSize","Rainger size");
+        expose("xLevel","Rainger return");expose("xGate","Rainger gate");
+        expose("drive","Porta trim");expose("fader","Porta fader");expose("midHz","Porta mid Hz");
+        expose("midDb","Porta mid dB");expose("flange","Flanger");expose("drop","Drop semitones");
+        expose("low","Porta body");
     }
     const String getName()const override{return "Tone Lab One";}
     double getTailLengthSeconds()const override{return 10;}
@@ -117,7 +150,12 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
         ScopedNoDenormals guard;
         int k=bank->getIndex(); auto b=k<banks.size()?banks[k]:nullptr;
         if(b)b->setPlayHead(getPlayHead());
-        if(k!=previous){if(previous>=0)output.setCurrentAndTargetValue(0);previous=k;}
+        int next=second->getIndex()-1;
+        if(k==next||k==9)next=-1;
+        int route=16*k+next+1;
+        auto* post=next>=0?banks[next]:nullptr;
+        if(post)post->setPlayHead(getPlayHead());
+        if(route!=previous){if(previous>=0)output.setCurrentAndTargetValue(0);previous=route;}
         input.setTargetValue(Decibels::decibelsToGain(trim->get()));
         output.setTargetValue(Decibels::decibelsToGain(level->get()));
         blend.setTargetValue((pedal->get()&&k!=9)||k==10?1.f:0.f);
@@ -144,6 +182,7 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
             }
             AudioBuffer<float> stereo(a,2,n);MidiBuffer midi;
             if(b)b->processBlock(stereo,midi);
+            if(post)post->processBlock(stereo,midi);
             for(int i=0;i<n;i++){
                 float g=output.getNextValue();
                 for(int c=0;c<buf.getNumChannels();c++){
@@ -156,7 +195,7 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
             if(!fit.remaining)measured=fit.result();
             fitTicks=fit.remaining?fit.remaining:-1;
         }
-        int latency=b?b->getLatencySamples():0;
+        int latency=(b?b->getLatencySamples():0)+(post?post->getLatencySamples():0);
         if(latency!=getLatencySamples())setLatencySamples(latency);
         peak.store(jmax(pk,peak.load()*.93f));
     }
@@ -179,18 +218,26 @@ struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
 struct Studio final : AudioProcessorEditor, private Timer {
     One& unit;
     MkgLook look;
-    ComboBox rigs;
+    ComboBox rigs,after;
+    TextButton edit{"Edit B"},details{"Full controls"};
+    bool editingB=false, full=false;
+    int shown=-1;
+    bool live=false;
     bool fitting=false;
     TextButton learn{"Set input"},clean{"Stage clean"},rainger{"Rainger X"},print{"Print"},apply{"Apply"};
     TextEditor text;
     Slider trim,master;
     Label info;
     Viewport view;
-    std::unique_ptr<AudioProcessorEditor> panel;
+    std::unique_ptr<Component> panel;
     int displayed=-1;
     Studio(One& u):AudioProcessorEditor(u),unit(u){
         setLookAndFeel(&look);
-        for(auto c:std::initializer_list<Component*>{&learn,&rigs,&clean,&rainger,&print,&text,&apply,&trim,&master,&info,&view})addAndMakeVisible(c);
+        for(auto c:std::initializer_list<Component*>{&after,&edit,&details,&learn,&rigs,&clean,&rainger,&print,&text,&apply,&trim,&master,&info,&view})addAndMakeVisible(c);
+        after.addItemList(unit.after,1);
+        after.onChange=[this]{*unit.second=after.getSelectedItemIndex();editingB=false;timerCallback();};
+        edit.onClick=[this]{editingB=!editingB;timerCallback();};
+        details.onClick=[this]{full=!full;timerCallback();};
         rigs.addItemList(u.titles,1);
         rigs.onChange=[this]{choose(rigs.getSelectedItemIndex());};
         learn.onClick=[this]{
@@ -218,10 +265,10 @@ struct Studio final : AudioProcessorEditor, private Timer {
     ~Studio()override{if(fitting)unit.requestFit=-1;stopTimer();view.setViewedComponent(nullptr,false);panel.reset();setLookAndFeel(nullptr);}
     void choose(int i){
         if(i<0||i>=unit.titles.size())return;
-        *unit.bank=i;timerCallback();
+        editingB=false;*unit.bank=i;timerCallback();
     }
     void stage(bool wet){
-        auto* mk=unit.banks[0];
+        full=false;auto* mk=unit.banks[0];
         *unit.pedal=false;
         if(mk->getCurrentProgram()<2){
             unit.rainger->beginChangeGesture();
@@ -234,6 +281,13 @@ struct Studio final : AudioProcessorEditor, private Timer {
     void request(){
         auto s=text.getText().toLowerCase().trim();
         if(s.isEmpty())return;
+        if(s.contains(" into ")){
+            auto target=s.fromFirstOccurrenceOf(" into ",false,false).trim();
+            int pos=unit.after.indexOf(target,true);
+            if(pos<0){info.setText("Try Stage clean into Drift or Rainger into Mood",dontSendNotification);return;}
+            *unit.second=pos;
+            s=s.upToFirstOccurrenceOf(" into ",false,false).trim();
+        }
         if(s=="clean"||s.contains("stage clean")||s=="mk.gee clean"||s=="mkgee clean"){stage(false);return;}
         if(s.contains("rainger")||s.contains("ranger")){stage(true);return;}
         int k=unit.bank->getIndex();
@@ -270,17 +324,26 @@ struct Studio final : AudioProcessorEditor, private Timer {
     }
     void timerCallback()override{
         int k=unit.bank->getIndex();
-        if(k!=displayed){
-            displayed=k;
+        int q=unit.downstream();
+        if(q<0)editingB=false;
+        int which=editingB?q:k;
+        bool canLive=which==0 && unit.banks[0]->getCurrentProgram()<2;
+        bool showLive=canLive && !full;
+        after.setSelectedItemIndex(unit.second->getIndex(),dontSendNotification);
+        after.setEnabled(k!=9);edit.setEnabled(q>=0);
+        edit.setButtonText(editingB?"Edit A":"Edit B");
+        details.setEnabled(canLive);details.setButtonText(showLive?"Full controls":"Live board");
+        if(k!=displayed || which!=shown || live!=showLive){
+            displayed=k;shown=which;live=showLive;
             rigs.setSelectedItemIndex(k,dontSendNotification);
             view.setViewedComponent(nullptr,false);panel.reset();
-            if(k<unit.banks.size()){
-                panel.reset(unit.banks[k]->createEditor());
-                view.setViewedComponent(panel.get(),false);
-            }
-            info.setText(k==10?"Learned overdrive":unit.titles[k],dontSendNotification);
+            if(live)panel.reset(new LiveBoard(*unit.banks[0]));
+            else if(which<unit.banks.size())panel.reset(unit.banks[which]->createEditor());
+            if(panel)view.setViewedComponent(panel.get(),false);
+            info.setText(String(editingB?"Editing B   /   ":"Editing A   /   ")+unit.titles[which],dontSendNotification);
             resized();
         }
+        if(unit.second->getIndex()==k+1 && !fitting)info.setText("Choose a different second rig. Duplicate bypassed.",dontSendNotification);
         if(fitting){
             int ticks=unit.fitTicks.load();
             if(ticks>0)info.setText("Play hard chords    /    "+String(.02*ticks,1)+" s remaining",dontSendNotification);
@@ -301,15 +364,17 @@ struct Studio final : AudioProcessorEditor, private Timer {
         print.setToggleState(unit.pedal->get()||k==10,dontSendNotification);
         trim.setValue(unit.trim->get(),dontSendNotification);
         master.setValue(unit.level->get(),dontSendNotification);
-        repaint(0,0,getWidth(),110);
+        repaint(0,0,getWidth(),142);
     }
     void paint(Graphics& g)override{
         using namespace mkgcol;
         g.fillAll(bg);g.setColour(cream);g.setFont(FontOptions(20.f,Font::bold));g.drawText("TONE LAB  /  ONE",18,10,183,36,Justification::centredLeft);
         g.setFont(FontOptions(13.f));g.drawText("IN",getWidth()-406,12,34,30,Justification::centredLeft);
         g.drawText("OUT",getWidth()-212,12,34,30,Justification::centredLeft);
+        g.setColour(cream);g.drawText("A    >    SECOND RIG",18,104,130,29,Justification::centredLeft);
+        g.setColour(amber);g.drawText(editingB?"Editing B":"Editing A",467,104,120,29,Justification::centredLeft);
         float x=unit.peak.load();g.setColour(edge);g.fillRect(18,50,getWidth()-36,3);g.setColour(x>.92f?rust:amber);g.fillRect(18,50,(int)((getWidth()-36)*jlimit(0.f,1.f,1.f+Decibels::gainToDecibels(x)/50.f)),3);
-        if(displayed==10){g.setFont(FontOptions(36.f));g.drawText("DRIFT PRINT",getLocalBounds(),Justification::centred);g.setFont(FontOptions(16.f));g.drawText("Play softly, then dig in. Use IN to push the captured overdrive.",getLocalBounds().translated(0,44),Justification::centred);}
+        if(shown==10){g.setFont(FontOptions(36.f));g.drawText("DRIFT PRINT",getLocalBounds(),Justification::centred);g.setFont(FontOptions(16.f));g.drawText("Play softly, then dig in. Use IN to push the captured overdrive.",getLocalBounds().translated(0,44),Justification::centred);}
     }
     void resized()override{
         int w=getWidth();
@@ -317,7 +382,9 @@ struct Studio final : AudioProcessorEditor, private Timer {
         clean.setBounds(18,62,105,32);rainger.setBounds(128,62,104,32);print.setBounds(237,62,66,32);
         learn.setBounds(309,62,94,32);text.setBounds(410,62,w-506,32);apply.setBounds(w-90,62,72,32);
         info.setBounds(14,getHeight()-29,w-30,25);
-        view.setBounds(6,104,w-12,getHeight()-136);
+        after.setBounds(150,104,210,29);edit.setBounds(368,104,86,29);
+        details.setBounds(w-158,104,140,29);
+        view.setBounds(6,142,w-12,getHeight()-174);
         if(panel)panel->setTransform(AffineTransform::scale(jmin(1.25f,float(view.getWidth()-18)/panel->getWidth(),jmax(.79f,float(view.getHeight()-12)/panel->getHeight()))));
     }
 };
