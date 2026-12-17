@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -57,6 +57,7 @@ jobs:
           Copy-Item "build/ToneLab_artefacts/Release/VST3/Tone Lab One.vst3" out -Recurse
           if (!(Test-Path "out/Tone Lab One.vst3/Contents/x86_64-win/Tone Lab One.vst3")) {throw "Missing VST3"}
           Copy-Item install.bat,README.md out
+          Get-ChildItem -Recurse out
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

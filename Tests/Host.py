@@ -4,6 +4,13 @@ import sys
 import numpy as np
 from pedalboard import load_plugin
 path=str(Path(sys.argv[1]).resolve())
+if sys.platform=='win32':
+    import ctypes
+    path=str(Path(path)/'Contents'/'x86_64-win'/'Tone Lab One.vst3')
+    assert Path(path).stat().st_size>100000
+    module=ctypes.CDLL(path)
+    assert module.GetPluginFactory
+    print("Loaded Windows VST3 factory",path,flush=True)
 def guitar(sr):
     t=np.arange(int(sr*1.4))/sr
     tone=np.sin(2*np.pi*119*t)+.45*np.sin(2*np.pi*242*t)
