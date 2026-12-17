@@ -20,7 +20,10 @@ struct LiveBoard final : juce::Component,private juce::Timer {
         jassertfalse;
         return *dynamic_cast<Param*>(source.getParameters()[0]);
     }
+    MkgLook boardLook;
+    ~LiveBoard()override{stopTimer();setLookAndFeel(nullptr);}
     explicit LiveBoard(juce::AudioProcessor& src):source(src){
+        setLookAndFeel(&boardLook);
         using namespace juce;
         const char* ids[]={"drop","flange","moodMix","echo","space","send","xSize","xDirt","xGate","xLevel","drive","low","midHz","midDb","fader"};
         const char* labels[]={"DROP","FLANGER","MOOD MIX","ECHO","ROOM","SEND","SIZE","DIRT","GATE","RETURN","TRIM","BODY","MID HZ","MID dB","FADER"};
@@ -34,7 +37,12 @@ struct LiveBoard final : juce::Component,private juce::Timer {
             k.setTextBoxStyle(Slider::TextBoxBelow,false,87,20);
             dial.binding=std::make_unique<SliderParameterAttachment>(p,k);
             k.setDoubleClickReturnValue(true,p.convertFrom0to1(p.getDefaultValue()));
-            if(i>=12) k.textFromValueFunction=[i](double x){return String(x,i==12?0:1)+(i==12?" Hz":" dB");};
+            if(i>=12){
+                k.textFromValueFunction=[i](double x){return String(x,i==12?0:1)+(i==12?" Hz":" dB");};
+                k.updateText();
+            }
+            k.setColour(Slider::textBoxOutlineColourId,Colours::transparentBlack);
+            k.setColour(Slider::textBoxTextColourId,Colour(0xffc9c0ae));
         }
         auto wire=[this](TextButton& b,const char* id){
             addAndMakeVisible(b);b.setClickingTogglesState(true);

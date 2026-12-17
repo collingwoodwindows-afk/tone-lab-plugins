@@ -257,7 +257,11 @@ struct Studio final : AudioProcessorEditor, private Timer {
         }
         trim.onValueChange=[this]{*unit.trim=(float)trim.getValue();};
         master.onValueChange=[this]{*unit.level=(float)master.getValue();};
-        text.setTextToShowWhenEmpty("Find a preset or try: Mk.gee clean, Rainger, Shakey Graves, less drive",mkgcol::dim);
+        text.setColour(TextEditor::backgroundColourId,mkgcol::panel);
+        text.setColour(TextEditor::outlineColourId,mkgcol::edge);
+        text.setColour(TextEditor::focusedOutlineColourId,mkgcol::amber);
+        text.setColour(TextEditor::textColourId,mkgcol::cream);
+        text.setTextToShowWhenEmpty("Try Stage clean into Drift",mkgcol::dim);
         text.onReturnKey=apply.onClick=[this]{request();};
         setResizable(true,true);setResizeLimits(820,510,1900,1350);setSize(1090,775);
         timerCallback();startTimerHz(20);
@@ -275,7 +279,7 @@ struct Studio final : AudioProcessorEditor, private Timer {
             *unit.rainger=wet;
             unit.rainger->endChangeGesture();
         }else mk->setCurrentProgram(wet?1:0);
-        displayed=-1;choose(0);
+        choose(0);
         info.setText(wet?"Drive on the reverb return":"Dig in for breakup",dontSendNotification);
     }
     void request(){
@@ -289,8 +293,10 @@ struct Studio final : AudioProcessorEditor, private Timer {
             s=s.upToFirstOccurrenceOf(" into ",false,false).trim();
         }
         if(s=="clean"||s.contains("stage clean")||s=="mk.gee clean"||s=="mkgee clean"){stage(false);return;}
-        if(s.contains("rainger")||s.contains("ranger")){stage(true);return;}
-        int k=unit.bank->getIndex();
+        if(s.contains("rainger")||s.contains("ranger")){
+            stage(!(s.startsWith("no ") || s.contains("off") || s.contains("remove")));return;
+        }
+        int k=editingB && unit.downstream()>=0?unit.downstream():unit.bank->getIndex();
         bool found=false;
         for(int i=0;i<unit.titles.size();i++)if(s.contains(unit.titles[i].toLowerCase())){k=i;found=true;}
         if(s.contains("mkgee")){k=0;found=true;}
@@ -332,7 +338,7 @@ struct Studio final : AudioProcessorEditor, private Timer {
         after.setSelectedItemIndex(unit.second->getIndex(),dontSendNotification);
         after.setEnabled(k!=9);edit.setEnabled(q>=0);
         edit.setButtonText(editingB?"Edit A":"Edit B");
-        details.setEnabled(canLive);details.setButtonText(showLive?"Full controls":"Live board");
+        details.setEnabled(canLive);details.setButtonText(showLive?"Full controls":canLive?"Live board":"Full controls");
         if(k!=displayed || which!=shown || live!=showLive){
             displayed=k;shown=which;live=showLive;
             rigs.setSelectedItemIndex(k,dontSendNotification);
