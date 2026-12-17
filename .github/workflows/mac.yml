@@ -21,7 +21,7 @@ jobs:
           cp -R "build/ToneLab_artefacts/Release/VST3/Tone Lab One.vst3" out/
           codesign --force --deep --sign - "out/Tone Lab One.vst3"
           codesign --verify --deep --strict "out/Tone Lab One.vst3"
-          lipo -verify_arch arm64 x86_64 "out/Tone Lab One.vst3/Contents/MacOS/Tone Lab One"
+          lipo "out/Tone Lab One.vst3/Contents/MacOS/Tone Lab One" -verify_arch arm64 x86_64
           cp Install.command README.md out/
           chmod +x out/Install.command
           ditto -c -k --keepParent out Tone-Lab-One-Mac.zip

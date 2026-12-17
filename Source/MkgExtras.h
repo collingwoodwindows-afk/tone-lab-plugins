@@ -44,7 +44,7 @@ public:
     bool isSilent() const { return onGain <= 0.0f; }
 
     // mono in (what is about to hit the 424), returns the wet signal to add on top
-    float process (float x, bool on, float size, float level, float dirt, float gate)
+    float process (float x, bool on, float size, float level, float dirt, float gate, bool stage=false)
     {
         // ---- pre-delay + 2 input allpasses (diffusion)
         pre[(size_t) preW] = inHP.processSample (x);
@@ -104,7 +104,7 @@ public:
         d = d >= 0.0f ? d / (1.0f + d) : d / (1.0f - 0.8f * d);
         const float dc = d - dcX + 0.995f * dcY; dcX = d; dcY = dc;
         d = postLP2.processSample (postLP.processSample (dc));
-        const float mixed = wet * (1.0f - dirt) + d * dirt * 0.035f;
+        const float mixed = wet * (1.0f - dirt) + d * dirt * (stage ? .11f : .035f);
 
         // ---- gate: triggered by PICK ATTACKS (fast envelope jumping over the slow one), held open for a set
         // time, then closed with a smooth fade. A note fading out can never re-trigger it, so it can't flicker.
@@ -125,6 +125,11 @@ public:
             if (holdCount > 0) { --holdCount; gateGain += (1.0f - gateGain) * 0.02f; }
             else gateGain *= std::exp (-1.0f / (0.06f * sr));
             g = gateGain;
+            if(stage) {
+                // A soft slide should leave the direct note in front.
+                float touch=juce::jlimit(0.f,1.f,(slowEnv-.018f)*14.f);
+                g*=.085f+.915f*touch*touch*(3.f-2.f*touch);
+            }
         }
         wasOnset = onset;
 

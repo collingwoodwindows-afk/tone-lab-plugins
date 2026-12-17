@@ -58,8 +58,8 @@ namespace
     struct Preset { const char* name; float v[numParams]; };
     const Preset presets[] = {
         //                    drop  drive tone  comp  chorus rate  warble echo  time    fb    space dirt  double tape  mix  out   gate  low
-        { "Stage Clean", { 0.f,.31f,.49f,.09f,.08f,.66f,.035f,.04f,116.f,.12f,.055f,.0f,0.f,.03f,1.f,-1.5f,0.f,.19f } },
-        { "Stage Rainger", { 0.f,.31f,.49f,.09f,.08f,.66f,.035f,.04f,116.f,.12f,.055f,.0f,0.f,.03f,1.f,-1.5f,0.f,.19f } },
+        { "Stage Clean", { 0.f,.34f,.32f,.045f,.025f,.66f,.012f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
+        { "Stage Rainger", { 0.f,.34f,.32f,.045f,.025f,.66f,.012f,.0f,116.f,.12f,.038f,.0f,0.f,.0f,1.f,-2.f,0.f,.62f } },
         // ---- the record (exactly the first version — LOW at 0 = original voicing)
         { "Dream Police",    {  0.f, .55f, .40f, .60f, .45f, 0.8f, .35f, .22f, 150.f, .25f, .30f, .45f, .45f, .50f, 1.f,  0.f, 0.f, 0.f } },
         { "Baritone",        { -5.f, .50f, .35f, .60f, .40f, 0.7f, .30f, .20f, 140.f, .25f, .30f, .40f, .40f, .45f, 1.f,  0.f, 0.f, 0.f } },
@@ -187,7 +187,7 @@ void MkgeeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     pitchBuf.setSize ((int) (0.1 * sr));
     dblBuf.setSize ((int) (0.05 * sr));
     pitchD = 0.0f;
-    inHP.reset();
+    inHP.reset(); stageBody=stageAir=0;
     for (auto& t : take)
     {
         for (auto* f : { &t.preHP, &t.midBump, &t.toneLP, &t.postHP, &t.lowShelf }) f->reset();
@@ -315,6 +315,9 @@ void MkgeeProcessor::doDrop (juce::AudioBuffer<float>& buf, int n, int nch, int 
 void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int numIn)
 {
     const float comp = param ("comp");
+    const bool stage = currentProgram.load() < 2;
+    const float pole = 1.f-std::exp(-juce::MathConstants<float>::twoPi*(920.f+3100.f*param("tone"))/srf);
+    const float body = 1.f-std::exp(-juce::MathConstants<float>::twoPi*480.f/srf);
     const float atk = std::exp (-1.0f / (0.008f * srf));   // lets the pick snap through...
     const float rel = std::exp (-1.0f / (0.25f * srf));    // ...then sags back up: the "elastic" feel
     const float thr = -14.0f - comp * 24.0f;
@@ -339,13 +342,24 @@ void MkgeeProcessor::doPre (juce::AudioBuffer<float>& buf, int n, int nch, int n
         dblBuf.push (x);
         const float xb = dblBuf.read (0.017f * srf + 0.002f * srf * dblDrift);
 
-        float a = take[0].process (x, g1, g2, normA);
+        // Stage uses a round pickup response and a late, asymmetric mixer knee.
+        // Keep the fundamental intact even when the pick crosses the knee.
+        stageBody += body*(x-stageBody);
+        stageAir += pole*(x-stageAir);
+        float a;
+        if(stage){
+            float v=(.66f*stageAir+.54f*stageBody)*(1.f+3.4f*d*d);
+            float knee=v>0?.36f:.43f;
+            float excess=std::abs(v)-knee;
+            if(excess>0)v=std::copysign(knee+.11f*std::tanh(excess/.11f),v);
+            a=take[0].process(v,1.f,1.f,1.f);
+        }else a=take[0].process (x, g1, g2, normA);
         float b = take[1].process (xb, g1b, g2b, normB);
 
         const float det = std::abs (a);
         compEnv = det > compEnv ? atk * compEnv + (1.0f - atk) * det : rel * compEnv + (1.0f - rel) * det;
         const float over = juce::Decibels::gainToDecibels (compEnv + 1.0e-9f) - thr;
-        const float gr = over > 0.0f ? over * 0.75f : 0.0f;  // 4:1
+        const float gr = over > 0.0f ? over * (stage ? comp*.85f : .75f) : 0.0f;  // 4:1
         maxGr = juce::jmax (maxGr, gr);
         const float cg = juce::Decibels::decibelsToGain (makeup - gr);
         a *= cg; b *= cg;
@@ -568,10 +582,10 @@ void MkgeeProcessor::setCurrentProgram (int i)
             apvts.getParameter (id)->setValueNotifyingHost (0.f);
         if (i < 2)
         {
-            apvts.getParameter ("xSize")->setValueNotifyingHost (.36f);
-            apvts.getParameter ("xLevel")->setValueNotifyingHost (.52f);
-            apvts.getParameter ("xDirt")->setValueNotifyingHost (.74f);
-            apvts.getParameter ("xGate")->setValueNotifyingHost (.32f);
+            apvts.getParameter ("xSize")->setValueNotifyingHost (.23f);
+            apvts.getParameter ("xLevel")->setValueNotifyingHost (.67f);
+            apvts.getParameter ("xDirt")->setValueNotifyingHost (.91f);
+            apvts.getParameter ("xGate")->setValueNotifyingHost (.73f);
             apvts.getParameter ("xOn")->setValueNotifyingHost (i == 1 ? 1.f : 0.f);
         }
     }
@@ -586,7 +600,7 @@ void MkgeeProcessor::setCurrentProgram (int i)
 void MkgeeProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    state.setProperty ("program", currentProgram, nullptr);
+    state.setProperty ("program", currentProgram.load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -596,7 +610,7 @@ void MkgeeProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto vt = juce::ValueTree::fromXml (*xml);
-            currentProgram = vt.getProperty ("program", 0);
+            currentProgram = (int) vt.getProperty ("program", 0);
             apvts.replaceState (vt);
         }
 }
@@ -627,7 +641,7 @@ void MkgeeProcessor::doXVerb (juce::AudioBuffer<float>& buf, int n, int nch)
     {
         float x = 0.0f;
         for (int c = 0; c < nch; ++c) x += buf.getSample (c, i);
-        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate);
+        const float out = xv.process (x / (float) nch, on, size, lvl, dirt, gate, currentProgram.load()<2);
         for (int c = 0; c < nch; ++c) buf.addSample (c, i, out);
     }
 }

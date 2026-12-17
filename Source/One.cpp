@@ -44,13 +44,23 @@ struct DriftBank final : AllInOneBase {
     }
 };
 
-struct One final : AudioProcessor {
+struct One final : AudioProcessor, private AudioProcessorParameter::Listener {
     using AP=AudioProcessor;
     const StringArray titles {"Mk.gee","Khruangbin","Ocean Alley","Whitehorse","Drift / Shakey Graves","Mood","Guitar synth","Old School Vox","Olivia Dean Vox","Drum box","Print only"};
     OwnedArray<AP> banks;
     capture::Print print;
     AudioParameterChoice* bank;
-    AudioParameterBool* pedal;
+    AudioParameterBool *pedal,*rainger;
+    AudioProcessorParameter* inner=nullptr;
+    void parameterValueChanged(int idx,float v)override{
+        auto other=idx==rainger->getParameterIndex()?inner:static_cast<AudioProcessorParameter*>(rainger);
+        if(other && other->getValue()!=v)other->setValueNotifyingHost(v);
+    }
+    void parameterGestureChanged(int,bool)override{}
+    ~One()override{
+        rainger->removeListener(this);
+        if(inner)inner->removeListener(this);
+    }
     AudioParameterFloat *trim,*level;
     AudioBuffer<float> scratch;
     SmoothedValue<float> input,output,blend;
@@ -65,6 +75,10 @@ struct One final : AudioProcessor {
         addParameter(pedal=new AudioParameterBool(ParameterID{"print",1},"Print",false));
         addParameter(trim=new AudioParameterFloat(ParameterID{"input",1},"Input dB",-24,24,0));
         addParameter(level=new AudioParameterFloat(ParameterID{"master",1},"Master dB",-36,12,0));
+        addParameter(rainger=new AudioParameterBool(ParameterID{"rainger",1},"Rainger X",false));
+        for(auto p:banks[0]->getParameters())if(p->getName(80)=="X-Verb")inner=p;
+        if(inner)inner->addListener(this);
+        rainger->addListener(this);
     }
     const String getName()const override{return "Tone Lab One";}
     double getTailLengthSeconds()const override{return 10;}
@@ -139,7 +153,10 @@ struct One final : AudioProcessor {
     void setStateInformation(const void* d,int n)override{
         auto x=getXmlFromBinary(d,n);if(!x||!x->hasTagName("ToneLabOne"))return;
         int j=0;for(auto b:banks){MemoryBlock m;if(m.fromBase64Encoding(x->getStringAttribute("rig"+String(j++)))&&m.getSize())b->setStateInformation(m.getData(),(int)m.getSize());}
-        for(auto p:getParameters())p->setValueNotifyingHost((float)x->getDoubleAttribute(String("param")+String(p->getParameterIndex()),p->getDefaultValue()));
+        for(auto p:getParameters()){
+            auto key=String("param")+String(p->getParameterIndex());
+            if(x->hasAttribute(key))p->setValueNotifyingHost((float)x->getDoubleAttribute(key));
+        }
     }
 };
 

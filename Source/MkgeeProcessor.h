@@ -137,7 +137,8 @@ private:
 
     juce::SmoothedValue<float> sDrive, sMix, sOut, sEchoTime, sEcho, sChorus, sWarble, sDouble;
     juce::AudioBuffer<float> dry, verbSend;
-    int currentProgram = 0;
+    std::atomic<int> currentProgram{0};
+    float stageBody=0, stageAir=0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MkgeeProcessor)
 };
